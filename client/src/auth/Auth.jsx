@@ -194,7 +194,7 @@ export function Daftar() {
     const { data: hasil, error } = await supabase.auth.signUp({
       email: data.email.trim(),
       password: data.password,
-      options: { data: { nama: data.nama.trim(), npm: data.npm.trim(), semester: data.semester, ipk: data.ipk, no_telepon: data.no_telepon.trim(), alamat }, emailRedirectTo: `${window.location.origin}/masuk` },
+      options: { data: { nama: data.nama.trim(), npm: data.npm.trim(), semester: data.semester, no_telepon: data.no_telepon.trim(), alamat }, emailRedirectTo: `${window.location.origin}/masuk` },
     });
     if (error) throw error;
     if (hasil.session) navigate(arahPeran, { replace: true });
@@ -224,7 +224,7 @@ export function Daftar() {
     );
   }
   return (
-    <Tata judul="Daftar Akun" kaki={<>Sudah punya akun? <Link to="/masuk">Masuk</Link></>}>
+    <Tata judul="Daftar Diri" kaki={<>Sudah punya akun? <Link to="/masuk">Masuk</Link></>}>
       {langkah === 1 ? (
         <form onSubmit={lanjut} className="auth-form" key="l1">
           <Kolom label="Nama lengkap" name="nama" autoComplete="name" required maxLength={60} defaultValue={isi.nama} placeholder="Masukkan nama lengkap Anda" />
@@ -240,7 +240,6 @@ export function Daftar() {
           <Kolom label="Fakultas" value="Ilmu Komputer dan Teknologi Informasi" readOnly />
           <Kolom label="Jurusan" value="Sistem Informasi" readOnly />
           <label>Semester<select name="semester" required defaultValue={isi.semester ?? ''}><option value="" disabled>Pilih semester</option>{[5, 6, 7].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
-          <Kolom label="IPK terakhir" name="ipk" type="number" min="0" max="4" step="0.01" required defaultValue={isi.ipk} placeholder="Masukkan IPK terakhir Anda" />
           <Kolom label="No. telepon" name="no_telepon" type="tel" required pattern="08[0-9]{8,11}" title="10–13 digit, diawali 08" defaultValue={isi.no_telepon} placeholder="Masukkan nomor telepon Anda" />
           <Kolom label="Alamat" name="alamat" required minLength={10} maxLength={200} title={PESAN_ALAMAT} defaultValue={isi.alamat} placeholder="Masukkan alamat rumah Anda" />
           {galat && <p className="pesan galat" role="alert">{galat}</p>}

@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Galat, catat, iso, kirimPdf, q, riwayatDari, salah, satu } from '../lib.js';
 import {
-  BATAS_KIRIM_MINGGUAN, BATAS_MAGANG, DOKUMEN_AKHIR, DOKUMEN_REKOMENDASI, cekKelayakan, hariIni, jadwal, nomorTampil,
-  validasiIdentitas, validasiPdf, validasiPengajuan, validasiPenerimaan, validasiProfil, validasiRiwayat, pernahPerbaikan, rapikanAlamat,
+  BATAS_KIRIM_MINGGUAN, BATAS_MAGANG, BATAS_PERIODE_REKOMENDASI, DOKUMEN_AKHIR, DOKUMEN_REKOMENDASI, cekBatasPeriodeRekomendasi,
+  cekKelayakan, hariIni, jadwal, nomorTampil, validasiIdentitas, validasiIpk, validasiKelayakanAwal,
+  validasiPdf, validasiPengajuan, validasiPenerimaan, validasiProfil, validasiRiwayat, pernahPerbaikan, rapikanAlamat,
 } from '../rules.js';
 
 // Template laporan akhir dari prodi (.docx). Sementara memakai berkas contoh Laporan Magang (.pdf) sampai template kosongan tersedia.
@@ -35,6 +36,38 @@ export default function routerMahasiswa({ db, storage, email }) {
     if (!m) throw new Galat(409, 'Lengkapi data diri terlebih dahulu.');
     return m;
   }
+  async function cekAkunTerkunci(c, idMhs) {
+    const row = await satu(c, `SELECT
+      (SELECT count(*)::int FROM penerimaan_magang n
+       JOIN pengajuan_rekomendasi p ON p.id_pengajuan = n.id_pengajuan
+       LEFT JOIN pengajuan_konversi k ON k.id_penerimaan = n.id_penerimaan
+       WHERE p.id_mahasiswa = $1 AND (n.status = 'selesai' OR k.status = 'selesai')) AS selesai_sistem,
+      (SELECT count(*)::int FROM riwayat_magang r
+       WHERE r.id_mahasiswa = $1 AND r.sumber = 'input_mahasiswa') AS selesai_manual`, [idMhs]);
+    return row.selesai_sistem >= 1 && (row.selesai_sistem + row.selesai_manual) >= BATAS_MAGANG;
+  }
+  async function periodeRekomendasiTerpakai(c, idMhs) {
+    const rows = await q(c, `SELECT DISTINCT id_periode FROM pengajuan_rekomendasi
+      WHERE id_mahasiswa = $1 AND id_periode IS NOT NULL AND status IN ('diajukan', 'disetujui', 'diterbitkan')`, [idMhs]);
+    return rows.map((x) => x.id_periode);
+  }
+  const RUTE_TERBUKA_SAAT_TERKUNCI = (req) => req.method === 'GET' && (
+    req.path === '/me'
+    || req.path === '/riwayat-magang'
+    || /^\/riwayat-magang\/\d+\/nilai$/.test(req.path)
+    || /^\/rekomendasi\/\d+\/surat$/.test(req.path)
+    || /^\/konversi\/\d+\/surat$/.test(req.path)
+    || /^\/penerimaan\/\d+\/surat-penerimaan$/.test(req.path)
+  );
+  // Auto-lock akun pasca periode/attempt magang ke-2 berstatus selesai: hanya side-tab Riwayat Magang Mahasiswa & arsip surat/nilai (read-only).
+  r.use(async (req, _res, next) => {
+    if (RUTE_TERBUKA_SAAT_TERKUNCI(req)) return next();
+    const m = await mahasiswaDari(db, req.user);
+    if (m && (await cekAkunTerkunci(db, m.id_mahasiswa))) {
+      throw new Galat(403, 'Akun terkunci karena periode magang ke-2 sudah selesai. Anda hanya dapat membuka Riwayat Magang Mahasiswa.', 'AKUN_TERKUNCI');
+    }
+    next();
+  });
   // Anti-spam: maksimal BATAS_KIRIM_MINGGUAN kali mengirim/mengirim ulang per jenis dalam 7 hari (pengajuan yang ditolak pun dihitung).
   // Baris mahasiswa dikunci agar dua permintaan bersamaan tidak sama-sama lolos.
   async function batasKirim(c, user, idMhs, jenis, nama) {
@@ -60,12 +93,13 @@ export default function routerMahasiswa({ db, storage, email }) {
   // ---------- profil (FR-16, UI-03, UI-05) ----------
   async function tampilProfil(c, user) {
     const m = await mahasiswaDari(c, user);
-    if (!m) return { terdaftar: false, nama: user.nama, email: user.email, batas_magang: BATAS_MAGANG };
+    if (!m) return { terdaftar: false, nama: user.nama, email: user.email, batas_magang: BATAS_MAGANG, akun_terkunci: false };
     const riwayat = await q(c, 'SELECT id_riwayat AS id, nama_perusahaan, tahun, sumber FROM riwayat_magang WHERE id_mahasiswa = $1 ORDER BY tahun, id_riwayat', [m.id_mahasiswa]);
+    const akun_terkunci = await cekAkunTerkunci(c, m.id_mahasiswa);
     return {
       terdaftar: true, nama: user.nama, email: user.email, npm: m.npm, ipk: m.ipk, semester: m.semester,
       alamat: m.alamat, no_telepon: m.no_telepon, status_aktif: m.status_aktif, status_cuti: m.status_cuti, ada_nilai_e: m.ada_nilai_e,
-      status_verifikasi: m.status_verifikasi, catatan_verifikasi: m.catatan_verifikasi, riwayat_magang: riwayat, batas_magang: BATAS_MAGANG,
+      status_verifikasi: m.status_verifikasi, catatan_verifikasi: m.catatan_verifikasi, riwayat_magang: riwayat, batas_magang: BATAS_MAGANG, akun_terkunci,
     };
   }
 
@@ -84,7 +118,8 @@ export default function routerMahasiswa({ db, storage, email }) {
     if (await satu(db, 'SELECT 1 FROM mahasiswa WHERE no_telepon = $1 AND id_user <> $2', [b.no_telepon, user.id_user])) throw new Galat(409, 'Nomor telepon ini sudah dipakai akun lain.');
     try {
       await db.transaksi(async (c) => {
-        const nilai = [Number(b.ipk), Number(b.semester), b.no_telepon, !!b.status_aktif, !!b.status_cuti, !!b.ada_nilai_e, rapikanAlamat(b.alamat)];
+        const ipkNilai = b.ipk === '' || b.ipk == null ? (ada ? ada.ipk : null) : Number(b.ipk);
+        const nilai = [ipkNilai, Number(b.semester), b.no_telepon, !!b.status_aktif, !!b.status_cuti, !!b.ada_nilai_e, rapikanAlamat(b.alamat)];
         if (ada) {
           // Data berubah → Admin Prodi perlu memverifikasi ulang (FR-16).
           await c.query(`UPDATE mahasiswa SET ipk=$1, semester=$2, no_telepon=$3, status_aktif=$4, status_cuti=$5, ada_nilai_e=$6, alamat=$7,
@@ -122,12 +157,18 @@ export default function routerMahasiswa({ db, storage, email }) {
   });
 
   // ---------- surat rekomendasi (FR-02, FR-05, FR-10; UI-06, UI-07) ----------
+  // Isolasi dokumen syarat opsional surat rekomendasi (null-safe, tidak mengikat alur utama maupun penerbitan surat).
+  async function muatDokumenSyaratOpsional(c, ids) {
+    if (!DOKUMEN_REKOMENDASI.length || !ids.length) return [];
+    return q(c, 'SELECT * FROM dokumen_pengajuan WHERE id_pengajuan = ANY($1::int[])', [ids]).catch(() => []);
+  }
+
   async function muatPengajuan(c, idMhs, id) {
     const rows = await q(c, `SELECT p.*, k.nama_kategori FROM pengajuan_rekomendasi p JOIN kategori_perusahaan k USING (id_kategori)
       WHERE p.id_mahasiswa = $1 ${id ? 'AND p.id_pengajuan = $2' : ''} ORDER BY p.id_pengajuan`, id ? [idMhs, id] : [idMhs]);
     if (!rows.length) return [];
     const ids = rows.map((p) => p.id_pengajuan);
-    const dok = await q(c, 'SELECT * FROM dokumen_pengajuan WHERE id_pengajuan = ANY($1::int[])', [ids]);
+    const dok = await muatDokumenSyaratOpsional(c, ids);
     const rw = await q(c, "SELECT * FROM riwayat_status WHERE jenis_objek = 'pengajuan_rekomendasi' AND id_objek = ANY($1::int[]) ORDER BY id_riwayat_status", [ids]);
     const surat = await q(c, 'SELECT * FROM surat WHERE id_pengajuan = ANY($1::int[])', [ids]);
     const penerimaan = await q(c, 'SELECT id_pengajuan FROM penerimaan_magang WHERE id_pengajuan = ANY($1::int[])', [ids]);
@@ -135,8 +176,11 @@ export default function routerMahasiswa({ db, storage, email }) {
       const s = surat.find((x) => x.id_pengajuan === p.id_pengajuan);
       return {
         id: p.id_pengajuan,
+        id_periode: p.id_periode,
         nomor: nomorDari('REK', p.dibuat_pada, p.id_pengajuan),
         status: p.status,
+        ipk: p.ipk,
+        semester: p.semester,
         nama_perusahaan: p.nama_perusahaan,
         kepada: p.kepada,
         alamat_perusahaan: p.alamat_perusahaan,
@@ -169,9 +213,46 @@ export default function routerMahasiswa({ db, storage, email }) {
   };
   const kolomPengajuan = (b) => [Number(b.id_kategori), b.nama_perusahaan.trim(), b.kepada.trim(), b.alamat_perusahaan.trim(), b.tgl_mulai, b.tgl_selesai];
 
+  async function validasiPraRekomendasi(c, m, body, periode, { wajibKonfirmasi = true } = {}) {
+    const terpakai = await periodeRekomendasiTerpakai(c, m.id_mahasiswa);
+    const galatPeriode = cekBatasPeriodeRekomendasi(terpakai, periode?.id_periode);
+    if (galatPeriode) throw new Galat(409, galatPeriode);
+    const ipkNilai = body?.ipk !== undefined && body?.ipk !== '' && body?.ipk !== null ? body.ipk : m.ipk;
+    const galatLayak = validasiKelayakanAwal({
+      statusCuti: m.status_cuti,
+      ipk: ipkNilai,
+      sedangCuti: body?.sedang_cuti,
+      konfirmasiTidakCuti: body?.konfirmasi_tidak_cuti,
+      konfirmasiIpkLayak: body?.konfirmasi_ipk_layak,
+      periode,
+      wajibKonfirmasi,
+    });
+    if (galatLayak) {
+      const status = m.status_cuti || (ipkNilai != null && ipkNilai !== '' && Number(ipkNilai) < Number(periode?.min_ipk ?? 3)) ? 409 : 400;
+      throw new Galat(status, galatLayak);
+    }
+    return Number(ipkNilai);
+  }
+
+  async function sinkronIpkMahasiswa(c, m, ipkBaru) {
+    if (m.ipk != null && Number(m.ipk) === Number(ipkBaru)) return;
+    const resetVerif = m.ipk != null && m.status_verifikasi === 'terverifikasi';
+    await c.query(
+      `UPDATE mahasiswa SET ipk = $1${resetVerif ? ", status_verifikasi = 'menunggu', catatan_verifikasi = NULL" : ''} WHERE id_mahasiswa = $2`,
+      [ipkBaru, m.id_mahasiswa],
+    );
+  }
+
   r.get('/rekomendasi', async (req, res) => {
     const m = await perluProfil(db, req.user);
-    res.json({ kategori: await kategoriSemua(db), pengajuan: (await muatPengajuan(db, m.id_mahasiswa)).reverse() });
+    const periode = await periodeTerbaru(db);
+    const terpakai = await periodeRekomendasiTerpakai(db, m.id_mahasiswa);
+    const pesanBatas = periode ? cekBatasPeriodeRekomendasi(terpakai, periode.id_periode) : null;
+    res.json({
+      kategori: await kategoriSemua(db),
+      pengajuan: (await muatPengajuan(db, m.id_mahasiswa)).reverse(),
+      batas_periode: { terpakai: terpakai.length, maksimal: BATAS_PERIODE_REKOMENDASI, ditolak: !!pesanBatas, pesan: pesanBatas },
+    });
   });
 
   r.get('/rekomendasi/:id', async (req, res) => res.json((await pengajuanSaya(db, req.user, req.params.id)).p));
@@ -180,10 +261,12 @@ export default function routerMahasiswa({ db, storage, email }) {
     const hasil = await db.transaksi(async (c) => {
       const m = await perluProfil(c, req.user);
       await wajibDibuka(c, 'pengajuan', 'pengajuan surat rekomendasi');
-      salah(validasiPengajuan(req.body, await kategoriSemua(c)));
       const periode = await periodeTerbaru(c);
-      const { id_pengajuan: id } = await satu(c, `INSERT INTO pengajuan_rekomendasi (id_mahasiswa, id_periode, id_kategori, nama_perusahaan, kepada, alamat_perusahaan, tgl_mulai, tgl_selesai, status)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft') RETURNING id_pengajuan`, [m.id_mahasiswa, periode.id_periode, ...kolomPengajuan(req.body)]);
+      const ipkBaru = await validasiPraRekomendasi(c, m, req.body ?? {}, periode);
+      salah(validasiPengajuan(req.body, await kategoriSemua(c)));
+      await sinkronIpkMahasiswa(c, m, ipkBaru);
+      const { id_pengajuan: id } = await satu(c, `INSERT INTO pengajuan_rekomendasi (id_mahasiswa, id_periode, id_kategori, nama_perusahaan, kepada, alamat_perusahaan, tgl_mulai, tgl_selesai, ipk, semester, status)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft') RETURNING id_pengajuan`, [m.id_mahasiswa, periode.id_periode, ...kolomPengajuan(req.body), ipkBaru, m.semester]);
       await c.query("INSERT INTO riwayat_status (jenis_objek, id_objek, status_baru, diubah_oleh) VALUES ('pengajuan_rekomendasi', $1, 'draft', $2)", [id, req.user.id_user]);
       return (await muatPengajuan(c, m.id_mahasiswa, id))[0];
     });
@@ -193,8 +276,11 @@ export default function routerMahasiswa({ db, storage, email }) {
   r.put('/rekomendasi/:id', async (req, res) => {
     res.json(await db.transaksi(async (c) => {
       const { m, p } = await pengajuanSaya(c, req.user, req.params.id, { draft: true });
+      const periode = (p.id_periode ? await satu(c, 'SELECT * FROM periode_magang WHERE id_periode = $1', [p.id_periode]) : null) ?? await periodeTerbaru(c);
+      const ipkBaru = await validasiPraRekomendasi(c, m, req.body ?? {}, periode);
       salah(validasiPengajuan(req.body, await kategoriSemua(c)));
-      await c.query(`UPDATE pengajuan_rekomendasi SET id_kategori=$1, nama_perusahaan=$2, kepada=$3, alamat_perusahaan=$4, tgl_mulai=$5, tgl_selesai=$6 WHERE id_pengajuan=$7`, [...kolomPengajuan(req.body), p.id]);
+      await sinkronIpkMahasiswa(c, m, ipkBaru);
+      await c.query(`UPDATE pengajuan_rekomendasi SET id_kategori=$1, nama_perusahaan=$2, kepada=$3, alamat_perusahaan=$4, tgl_mulai=$5, tgl_selesai=$6, ipk=$7, semester=$8 WHERE id_pengajuan=$9`, [...kolomPengajuan(req.body), ipkBaru, m.semester, p.id]);
       return (await muatPengajuan(c, m.id_mahasiswa, p.id))[0];
     }));
   });
@@ -234,8 +320,10 @@ export default function routerMahasiswa({ db, storage, email }) {
     const hasil = await db.transaksi(async (c) => {
       const { m, p } = await pengajuanSaya(c, req.user, req.params.id, { draft: true });
       await wajibDibuka(c, 'pengajuan', 'pengajuan surat rekomendasi');
+      const periode = (p.id_periode ? await satu(c, 'SELECT * FROM periode_magang WHERE id_periode = $1', [p.id_periode]) : null) ?? await periodeTerbaru(c);
+      await validasiPraRekomendasi(c, m, { ipk: p.ipk ?? m.ipk }, periode, { wajibKonfirmasi: false });
       await batasKirim(c, req.user, m.id_mahasiswa, 'pengajuan_rekomendasi', 'surat rekomendasi');
-      const kurang = p.dokumen_syarat.filter((x) => x.wajib && !x.berkas).map((x) => x.label);
+      const kurang = (p.dokumen_syarat ?? []).filter((x) => x.wajib && !x.berkas).map((x) => x.label);
       if (kurang.length) throw new Galat(400, `Dokumen wajib belum lengkap: ${kurang.join(', ')}.`);
       await c.query('UPDATE pengajuan_rekomendasi SET alasan_penolakan = NULL WHERE id_pengajuan = $1', [p.id]);
       await catat(c, 'pengajuan_rekomendasi', p.id, 'draft', 'diajukan', req.user.id_user);
@@ -662,6 +750,93 @@ export default function routerMahasiswa({ db, storage, email }) {
     const m = await perluProfil(db, req.user);
     await db.query('UPDATE mahasiswa SET notif_dibaca_pada = now() WHERE id_mahasiswa = $1', [m.id_mahasiswa]);
     res.json({ ok: true });
+  });
+
+  // ---------- riwayat magang mahasiswa (arsip periode, surat, & nilai) ----------
+  r.get('/riwayat-magang', async (req, res) => {
+    const m = await perluProfil(db, req.user);
+    const akun_terkunci = await cekAkunTerkunci(db, m.id_mahasiswa);
+    const rows = await q(db, `SELECT p.id_pengajuan, p.status AS status_rekomendasi, p.nama_perusahaan, p.tgl_mulai AS rek_mulai, p.tgl_selesai AS rek_selesai,
+        p.dibuat_pada, p.semester AS rek_semester, pr.tahun_akademik, pr.nama_periode,
+        sr.nomor_surat AS nomor_surat_rekomendasi, sr.diterbitkan_pada AS terbit_rekomendasi,
+        n.id_penerimaan, n.posisi, n.tgl_mulai, n.tgl_selesai, n.pilih_konversi, n.status AS status_penerimaan, n.file_surat_penerimaan,
+        k.id_konversi, k.status AS status_konversi, k.dibuat_pada AS konv_dibuat_pada,
+        sk.nomor_surat AS nomor_surat_konversi, sk.diterbitkan_pada AS terbit_konversi,
+        ud.nama AS dosen_pendamping,
+        nm.nama_asli AS nilai_nama, nm.status_periksa AS nilai_status, nm.diunggah_pada AS nilai_diunggah_pada, nm.diperiksa_pada AS nilai_diperiksa_pada,
+        (nm.file_dokumen IS NOT NULL) AS nilai_ada
+      FROM pengajuan_rekomendasi p
+      LEFT JOIN periode_magang pr ON pr.id_periode = p.id_periode
+      LEFT JOIN surat sr ON sr.id_pengajuan = p.id_pengajuan
+      LEFT JOIN penerimaan_magang n ON n.id_pengajuan = p.id_pengajuan
+      LEFT JOIN pengajuan_konversi k ON k.id_penerimaan = n.id_penerimaan
+      LEFT JOIN surat sk ON sk.id_konversi = k.id_konversi
+      LEFT JOIN penugasan_dosen pd ON pd.id_konversi = k.id_konversi
+      LEFT JOIN dosen ds ON ds.id_dosen = pd.id_dosen
+      LEFT JOIN users ud ON ud.id_user = ds.id_user
+      LEFT JOIN dokumen_akhir nm ON nm.id_penerimaan = n.id_penerimaan AND nm.jenis_dokumen = 'nilai_mitra'
+      WHERE p.id_mahasiswa = $1 AND (p.status <> 'draft' OR n.id_penerimaan IS NOT NULL)
+      ORDER BY p.id_pengajuan DESC`, [m.id_mahasiswa]);
+
+    const konvIds = rows.map((x) => x.id_konversi).filter(Boolean);
+    const matkul = konvIds.length
+      ? await q(db, 'SELECT d.id_konversi, mk.kode_mk, mk.nama_mk, mk.semester, d.sks_diakui FROM detail_konversi d JOIN mata_kuliah mk USING (id_matkul) WHERE d.id_konversi = ANY($1::int[]) ORDER BY d.id_detail', [konvIds])
+      : [];
+    const manual = await q(db, "SELECT id_riwayat AS id, nama_perusahaan, tahun FROM riwayat_magang WHERE id_mahasiswa = $1 AND sumber = 'input_mahasiswa' ORDER BY tahun DESC, id_riwayat DESC", [m.id_mahasiswa]);
+
+    res.json({
+      akun_terkunci,
+      daftar: rows.map((x) => {
+        const mk = x.id_konversi ? matkul.filter((d) => d.id_konversi === x.id_konversi).map(({ kode_mk, nama_mk, semester, sks_diakui }) => ({ kode_mk, nama_mk, semester, sks_diakui })) : [];
+        const konversiFinal = x.id_konversi && ['diproses', 'diterbitkan', 'selesai'].includes(x.status_konversi);
+        return {
+          id: x.id_pengajuan,
+          nomor_rekomendasi: nomorDari('REK', x.dibuat_pada, x.id_pengajuan),
+          semester: x.rek_semester ?? m.semester,
+          tahun_akademik: x.tahun_akademik ?? null,
+          nama_periode: x.nama_periode ?? null,
+          nama_perusahaan: x.nama_perusahaan,
+          posisi: x.posisi ?? null,
+          tgl_mulai: x.tgl_mulai ?? x.rek_mulai,
+          tgl_selesai: x.tgl_selesai ?? x.rek_selesai,
+          status_rekomendasi: x.status_rekomendasi,
+          surat_rekomendasi: x.nomor_surat_rekomendasi ? { id: x.id_pengajuan, nomor_surat: x.nomor_surat_rekomendasi, diterbitkan_pada: iso(x.terbit_rekomendasi) } : null,
+          penerimaan: x.id_penerimaan ? {
+            id: x.id_penerimaan,
+            pilih_konversi: x.pilih_konversi,
+            status: x.status_penerimaan,
+            surat_penerimaan: Boolean(x.file_surat_penerimaan),
+          } : null,
+          konversi: x.id_konversi ? {
+            id: x.id_konversi,
+            nomor: nomorDari('KNV', x.konv_dibuat_pada, x.id_konversi),
+            status: x.status_konversi,
+            dosen_pendamping: x.dosen_pendamping ?? null,
+            matkul: konversiFinal ? mk : [],
+            total_sks: konversiFinal ? mk.reduce((t, item) => t + item.sks_diakui, 0) : 0,
+            surat_konversi: x.nomor_surat_konversi ? { id: x.id_konversi, nomor_surat: x.nomor_surat_konversi, diterbitkan_pada: iso(x.terbit_konversi) } : null,
+          } : null,
+          nilai_magang: x.id_penerimaan && x.nilai_ada ? {
+            id_penerimaan: x.id_penerimaan,
+            status: x.nilai_status,
+            nama_berkas: x.nilai_nama ?? 'nilai-mitra.pdf',
+            diunggah_pada: iso(x.nilai_diunggah_pada),
+            diperiksa_pada: iso(x.nilai_diperiksa_pada),
+          } : null,
+        };
+      }),
+      riwayat_manual: manual,
+    });
+  });
+
+  r.get('/riwayat-magang/:idPenerimaan/nilai', async (req, res) => {
+    const m = await perluProfil(db, req.user);
+    const d = await satu(db, `SELECT da.file_dokumen, da.nama_asli FROM dokumen_akhir da
+      JOIN penerimaan_magang n USING (id_penerimaan)
+      JOIN pengajuan_rekomendasi p ON p.id_pengajuan = n.id_pengajuan
+      WHERE n.id_penerimaan = $1 AND p.id_mahasiswa = $2 AND da.jenis_dokumen = 'nilai_mitra'`, [Number(req.params.idPenerimaan), m.id_mahasiswa]);
+    if (!d?.file_dokumen) throw new Galat(404, 'Berkas nilai magang belum tersedia.');
+    kirimPdf(res, await storage.baca(d.file_dokumen), d.nama_asli ?? 'nilai-mitra.pdf');
   });
 
   // ---------- dasbor (UI-05) ----------

@@ -249,7 +249,7 @@ export function PemetaanKonversi() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { data: k, error } = useApi(`/admin/konversi/${id}`);
-  const { data: daftar } = useApi('/admin/mata-kuliah');
+  const { data: daftar } = useApi(k?.mahasiswa?.semester ? `/admin/mata-kuliah?semester=${k.mahasiswa.semester}` : null);
   const [baris, setBaris] = useState(null); // [{ id_matkul, sks_diakui, keterangan }] — terisi dari data server sekali
   const [alasan, setAlasan] = useState('');
   const [dialog, setDialog] = useState(null); // 'setuju' | 'tolak'
@@ -262,7 +262,7 @@ export function PemetaanKonversi() {
 
   const awal = k.matkul.map((x) => ({ id_matkul: x.id_matkul, sks_diakui: x.sks_diakui, keterangan: x.keterangan }));
   const isi = baris ?? awal;
-  const mk = (idm) => daftar.find((x) => x.id === idm);
+  const mk = (idm) => daftar.find((x) => x.id === idm) ?? k.matkul.find((x) => x.id_matkul === idm);
   const total = isi.reduce((t, b) => t + (Number(b.sks_diakui) || 0), 0);
   const ubah = (fn) => { setBaris((prev) => fn(prev ?? awal)); setTersimpan(false); };
   const tambah = (m) => ubah((b) => [...b, { id_matkul: m.id, sks_diakui: m.sks, keterangan: '' }]);
@@ -320,8 +320,8 @@ export function PemetaanKonversi() {
 
         <div className="kolom-samping">
           <section className="kartu">
-            <div className="kartu-kepala"><h2>Daftar Mata Kuliah Program Studi</h2><Link to="/admin/mata-kuliah" className="aksi-kecil">Kelola</Link></div>
-            {daftar.length === 0 ? <p className="banner-peringatan"><strong>Belum ada mata kuliah</strong><Link to="/admin/mata-kuliah" style={{ fontWeight: 600, textDecoration: 'underline' }}>Tambahkan di Mata Kuliah</Link></p> : (
+            <div className="kartu-kepala"><h2>Daftar Mata Kuliah Program Studi (Semester {k.mahasiswa.semester})</h2><Link to="/admin/mata-kuliah" className="aksi-kecil">Kelola</Link></div>
+            {daftar.length === 0 ? <p className="banner-peringatan"><strong>Belum ada mata kuliah untuk semester {k.mahasiswa.semester}</strong><Link to="/admin/mata-kuliah" style={{ fontWeight: 600, textDecoration: 'underline' }}>Tambahkan di Mata Kuliah</Link></p> : (
               <div className="tabel-wrap">
                 <table>
                   <thead><tr><th>Kode</th><th>Mata Kuliah</th><th>SKS</th><th><span className="sr">Tambah</span></th></tr></thead>

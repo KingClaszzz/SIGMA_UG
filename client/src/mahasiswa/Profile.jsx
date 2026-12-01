@@ -18,14 +18,14 @@ function Pesan({ pesan }) {
 
 function DataDiri({ me, onSimpan, onSelesai }) {
   const baru = !me.terdaftar;
-  const [form, setForm] = useState(baru ? { ...awal, nama: me.nama, email: me.email } : me);
+  const [form, setForm] = useState(baru ? { ...awal, nama: me.nama, email: me.email } : { ...me, ipk: me.ipk ?? '' });
   const [pesan, setPesan] = useState(null);
   // Data langkah 2 pendaftaran tersimpan di metadata akun: isikan otomatis agar mahasiswa tinggal memeriksa.
   useEffect(() => {
     if (!baru) return;
     supabase?.auth.getSession().then(({ data }) => {
       const m = data?.session?.user?.user_metadata ?? {};
-      setForm((f) => ({ ...f, ...Object.fromEntries(['npm', 'semester', 'ipk', 'no_telepon', 'alamat'].filter((k) => m[k] && !f[k]).map((k) => [k, m[k]])) }));
+      setForm((f) => ({ ...f, ...Object.fromEntries(['npm', 'semester', 'no_telepon', 'alamat'].filter((k) => m[k] && !f[k]).map((k) => [k, m[k]])) }));
     });
   }, [baru]);
   const ubah = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -72,10 +72,12 @@ function DataDiri({ me, onSimpan, onSelesai }) {
       {baru && <p className="catatan-kecil">Nama dan NPM hanya bisa diisi sekali. Email mengikuti akun login Anda. Hubungi Admin Prodi bila ada kesalahan.</p>}
 
       <h3 className="seksi">Data akademik</h3>
-      <div className="grid-form tiga">
-        <label>IPK
-          <input type="number" step="0.01" min="0" max="4" required value={form.ipk} onChange={ubah('ipk')} />
-        </label>
+      <div className={baru ? 'grid-form' : 'grid-form tiga'}>
+        {!baru && (
+          <label>IPK
+            <input type="number" step="0.01" min="0" max="4" value={form.ipk ?? ''} onChange={ubah('ipk')} />
+          </label>
+        )}
         <label>Semester
           <select required value={form.semester} onChange={ubah('semester')}><option value="" disabled>Pilih semester</option>{[5, 6, 7].map((s) => <option key={s} value={s}>{s}</option>)}</select>
         </label>
@@ -159,7 +161,7 @@ const inisial = (nama = '') => nama.split(/\s+/).filter(Boolean).slice(0, 2).map
 function Ringkasan({ me, onEdit }) {
   const data = [
     ['Email', me.email], ['Nomor telepon', me.no_telepon], ['Fakultas', 'Ilmu Komputer dan Teknologi Informasi'], ['Program Studi', 'Sistem Informasi'],
-    ['Semester', me.semester], ['IPK terakhir', Number(me.ipk).toFixed(2)], ['Alamat', me.alamat ?? '–'],
+    ['Semester', me.semester], ['IPK terakhir', me.ipk != null ? Number(me.ipk).toFixed(2) : '–'], ['Alamat', me.alamat ?? '–'],
   ];
   return (
     <>

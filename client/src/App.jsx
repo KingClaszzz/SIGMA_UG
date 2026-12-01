@@ -8,6 +8,7 @@ import Profile from './mahasiswa/Profile.jsx';
 import { AjukanRekomendasi, DetailRekomendasi, RiwayatRekomendasi } from './mahasiswa/SuratRekomendasi.jsx';
 import KonversiSks, { AjukanKonversi, DetailKonversi, LaporMandiri, RiwayatKonversi } from './mahasiswa/KonversiSks.jsx';
 import DokumenMagang from './mahasiswa/DokumenMagang.jsx';
+import RiwayatMagang from './mahasiswa/RiwayatMagang.jsx';
 import AdminShell from './admin/AdminShell.jsx';
 import DashboardAdmin from './admin/Dashboard.jsx';
 import { DaftarRekomendasi, DetailRekomendasiAdmin } from './admin/Rekomendasi.jsx';
@@ -52,6 +53,7 @@ export default function App() {
         <Route path="/konversi-sks/riwayat" element={<RiwayatKonversi />} />
         <Route path="/konversi-sks/riwayat/:id" element={<DetailKonversi />} />
         <Route path="/dokumen-magang/:tab?" element={<DokumenMagang />} />
+        <Route path="/riwayat-magang" element={<RiwayatMagang />} />
       </Route>
       <Route element={<AdminShell />}>
         <Route path="/admin" element={<DashboardAdmin />} />

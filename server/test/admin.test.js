@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buatApp } from '../app.js';
+import { seedMataKuliah } from '../scripts/siapkan-db.js';
 import { buatDbUji, storageUji } from './dbUji.js';
 
 const db = await buatDbUji();
@@ -413,4 +414,56 @@ test('hapus akun: mahasiswa beserta datanya, dosen tanpa riwayat; dosen berriway
 
   // akun admin tidak bisa dihapus lewat fitur ini
   assert.equal((await ADM('DELETE', `/akun/${idAdminUser}`)).status, 404);
+});
+
+test('filter mata kuliah sesuai semester mahasiswa, notifikasi PTA/ATA utuh, & batas 2 periode di sisi admin', async () => {
+  // Notifikasi periode menampilkan PTA/ATA + tahun secara penuh
+  const besok = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const awal = new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10);
+  await db.query("UPDATE riwayat_status SET diubah_pada = now() - interval '2 days'");
+  await db.query("UPDATE dokumen_akhir SET diunggah_pada = now() - interval '2 days'");
+  await db.query('UPDATE periode_magang SET tahun_akademik = $1, tgl_buka = $2, tgl_tutup = $3', ['PTA 2026/2027', awal, besok]);
+  const notif = (await ADM('GET', '/notifikasi')).data;
+  assert.ok(notif.item.some((x) => x.nama === 'Periode PTA 2026/2027'));
+
+  // Filter mata kuliah per semester & penolakan lintas semester pada konversi SKS
+  const mkSem5 = (await ADM('POST', '/mata-kuliah', { kode_mk: 'AK051001', nama_mk: 'Sistem Operasi Sem 5', sks: 3, semester: 5 })).data;
+  const mkSem6 = (await ADM('POST', '/mata-kuliah', { kode_mk: 'AK061001', nama_mk: 'Data Mining Sem 6', sks: 3, semester: 6 })).data;
+  assert.equal(mkSem5.semester, 5);
+  const hanyaSem5 = (await ADM('GET', '/mata-kuliah?semester=5')).data;
+  assert.ok(hanyaSem5.some((x) => x.id === mkSem5.id));
+  assert.equal(hanyaSem5.some((x) => x.id === mkSem6.id), false);
+
+  const mSem5 = await mahasiswa('t-sem5', 'sem5@uji.test', '11124505', { semester: 5 });
+  const rekSem5 = await pengajuan(mSem5, 'diterbitkan');
+  const { rows: [pen5] } = await db.query("INSERT INTO penerimaan_magang (id_pengajuan, posisi, tgl_mulai, tgl_selesai, file_surat_penerimaan, pilih_konversi, status) VALUES ($1, 'Analyst', '2027-01-04', '2027-04-02', 'x.pdf', true, 'diterima_perusahaan') RETURNING id_penerimaan", [rekSem5]);
+  const { rows: [kv5] } = await db.query("INSERT INTO pengajuan_konversi (id_penerimaan, file_silabus, status) VALUES ($1, 's.pdf', 'ditinjau') RETURNING id_konversi", [pen5.id_penerimaan]);
+  assert.equal((await ADM('POST', `/konversi/${kv5.id_konversi}/hasil`, { matkul: [{ id_matkul: mkSem6.id, sks_diakui: 3 }] })).status, 400);
+  assert.equal((await ADM('POST', `/konversi/${kv5.id_konversi}/hasil`, { matkul: [{ id_matkul: mkSem5.id, sks_diakui: 3 }] })).status, 200);
+
+  // Admin juga menegakkan batas 2 periode berbeda saat validasi/setujui
+  const [{ id_periode: per1 }] = (await db.query('SELECT id_periode FROM periode_magang ORDER BY id_periode DESC LIMIT 1')).rows;
+  const { rows: [{ id_periode: per2 }] } = await db.query("INSERT INTO periode_magang (tahun_akademik, gelombang, nama_periode, semester, tgl_buka, tgl_tutup, batas_konversi, batas_laporan, status) VALUES ('ATA 2026/2027', 1, 'G2', 'Genap', '2027-01-01', '2027-03-01', '2027-04-01', '2027-06-01', 'dipublikasikan') RETURNING id_periode");
+  const { rows: [{ id_periode: per3 }] } = await db.query("INSERT INTO periode_magang (tahun_akademik, gelombang, nama_periode, semester, tgl_buka, tgl_tutup, batas_konversi, batas_laporan, status) VALUES ('PTA 2027/2028', 1, 'G3', 'Ganjil', '2027-07-01', '2027-09-01', '2027-10-01', '2027-12-01', 'dipublikasikan') RETURNING id_periode");
+  const mBts = await mahasiswa('t-bts', 'bts@uji.test', '11124506', { semester: 6 });
+  await db.query("INSERT INTO pengajuan_rekomendasi (id_mahasiswa, id_periode, id_kategori, nama_perusahaan, kepada, alamat_perusahaan, tgl_mulai, tgl_selesai, status) VALUES ($1, $2, 2, 'P1', 'HR', 'Depok', '2027-01-01', '2027-03-01', 'diterbitkan'), ($1, $3, 2, 'P2', 'HR', 'Depok', '2027-04-01', '2027-06-01', 'diajukan')", [mBts, per1, per2]);
+  const { rows: [pKe3] } = await db.query("INSERT INTO pengajuan_rekomendasi (id_mahasiswa, id_periode, id_kategori, nama_perusahaan, kepada, alamat_perusahaan, tgl_mulai, tgl_selesai, status) VALUES ($1, $2, 2, 'P3', 'HR', 'Depok', '2027-08-01', '2027-10-01', 'diajukan') RETURNING id_pengajuan", [mBts, per3]);
+  const setujuP3 = await ADM('POST', `/rekomendasi/${pKe3.id_pengajuan}/setujui`, {});
+  assert.equal(setujuP3.status, 409);
+  assert.match(setujuP3.data.error, /2 periode/);
+
+  // Verifikasi nama MK 70 karakter di endpoint admin & seed 28 MK Reguler+SARMAG (idempoten, tanpa hapus tanda bintang)
+  assert.equal((await ADM('POST', '/mata-kuliah', { kode_mk: 'MK70TEST', nama_mk: 'A'.repeat(70), sks: 2, semester: 7 })).status, 201);
+  assert.equal((await ADM('POST', '/mata-kuliah', { kode_mk: 'MK71TEST', nama_mk: 'A'.repeat(71), sks: 2, semester: 7 })).status, 400);
+
+  const dbSeed = await buatDbUji();
+  assert.equal(await seedMataKuliah(dbSeed), 28);
+  assert.equal(await seedMataKuliah(dbSeed), 28); // idempoten
+  const { rows: rowsSeed } = await dbSeed.query('SELECT kode_mk, nama_mk, sks, semester FROM mata_kuliah ORDER BY semester, kode_mk');
+  assert.equal(rowsSeed.length, 28);
+  assert.equal(rowsSeed.filter((x) => x.semester === 5).length, 8);
+  assert.equal(rowsSeed.filter((x) => x.semester === 6).length, 9);
+  assert.equal(rowsSeed.filter((x) => x.semester === 7).length, 11);
+  assert.equal(rowsSeed.find((x) => x.kode_mk === 'PB011206').nama_mk, 'Etika dan Profesionalisme Teknologi Sistem Informasi');
+  assert.equal(rowsSeed.find((x) => x.kode_mk === 'AK011305').nama_mk, 'Interaksi Manusia dan Komputer */**');
 });

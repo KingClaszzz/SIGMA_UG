@@ -1,13 +1,14 @@
 // Aturan bisnis SIGMA UG (SRS BR-01..BR-06). Dipakai semua peran; tidak bergantung pada Express.
 export const BATAS_MAGANG = 2; // BR-03
+export const BATAS_PERIODE_REKOMENDASI = 2; // maks. pengajuan surat rekomendasi di 2 periode berbeda
 export const BATAS_KIRIM_MINGGUAN = 3; // anti-spam: maks. kirim/kirim ulang per jenis pengajuan dalam 7 hari
 export const MAKS_BERKAS = 2 * 1024 * 1024; // "PDF maks. 2 MB" (Figma UI-06)
 
-// Dokumen syarat pengajuan surat rekomendasi (Figma UI-06 tahap 2).
+// Dokumen syarat pengajuan surat rekomendasi (semua bersifat opsional dan terisolasi).
 export const DOKUMEN_REKOMENDASI = [
-  { jenis: 'rangkuman_nilai', label: 'Rangkuman Nilai Terakhir', wajib: true },
-  { jenis: 'bukti_pembayaran', label: 'Bukti Pembayaran', wajib: true },
-  { jenis: 'surat_izin_orang_tua', label: 'Surat Izin Orang Tua', wajib: true },
+  { jenis: 'rangkuman_nilai', label: 'Rangkuman Nilai Terakhir', wajib: false },
+  { jenis: 'bukti_pembayaran', label: 'Bukti Pembayaran', wajib: false },
+  { jenis: 'surat_izin_orang_tua', label: 'Surat Izin Orang Tua', wajib: false },
   { jenis: 'contoh_surat_perusahaan', label: 'Contoh Surat Perusahaan', wajib: false },
 ];
 
@@ -72,10 +73,19 @@ export function validasiIdentitas(p) {
 
 export const validasiTelepon = (v) => (/^08\d{8,11}$/.test(v ?? '') ? null : 'Nomor telepon harus 10–13 digit dan diawali 08.');
 
-// US-02
+export function validasiIpk(v) {
+  if (v === '' || v == null) return 'IPK terakhir wajib diisi.';
+  const ipk = Number(v);
+  if (!Number.isFinite(ipk) || !(ipk >= 0 && ipk <= 4)) return 'IPK harus berada pada rentang 0 sampai 4.';
+  return null;
+}
+
+// US-02 (IPK tidak wajib saat registrasi/profil awal; diisi saat pengajuan surat rekomendasi).
 export function validasiProfil(p) {
-  const ipk = Number(p.ipk);
-  if (p.ipk === '' || p.ipk == null || !(ipk >= 0 && ipk <= 4)) return 'IPK harus berada pada rentang 0 sampai 4.';
+  if (p.ipk !== '' && p.ipk != null) {
+    const ipk = Number(p.ipk);
+    if (!Number.isFinite(ipk) || !(ipk >= 0 && ipk <= 4)) return 'IPK harus berada pada rentang 0 sampai 4.';
+  }
   if (![5, 6, 7].includes(Number(p.semester))) return 'Semester harus 5, 6, atau 7.';
   const tel = validasiTelepon(p.no_telepon);
   if (tel) return tel;
@@ -124,7 +134,7 @@ export function syaratPengajuan(m, jumlahMagang, kategoriDiizinkan = true, perio
     { label: `Semester ${minSemester} atau lebih`, ok: m.semester >= minSemester, gagal: `Semester kurang dari ${minSemester}` },
     { label: 'Mahasiswa berstatus aktif', ok: !!m.status_aktif, gagal: 'Status mahasiswa tidak aktif' },
     { label: 'Tidak ada nilai E', ok: !m.ada_nilai_e, gagal: 'Memiliki nilai E' },
-    { label: `IPK minimal ${minIpk.toFixed(2)}`, ok: m.ipk >= minIpk, gagal: `IPK di bawah ${minIpk.toFixed(2)}` },
+    { label: `IPK minimal ${minIpk.toFixed(2)}`, ok: m.ipk != null && Number(m.ipk) >= minIpk, gagal: m.ipk == null ? 'IPK belum diisi' : `IPK di bawah ${minIpk.toFixed(2)}` },
     { label: 'Tidak pernah cuti', ok: !m.status_cuti, gagal: 'Pernah cuti kuliah' },
     { label: `Magang sebelumnya ${jumlahMagang} dari ${BATAS_MAGANG} kali`, ok: jumlahMagang < BATAS_MAGANG, gagal: `Sudah mengikuti magang ${BATAS_MAGANG} kali` },
     { label: 'Kategori perusahaan diizinkan', ok: kategoriDiizinkan, gagal: 'Kategori perusahaan tidak diizinkan' },
@@ -139,6 +149,34 @@ export const nomorTampil = (kode, iso, id) => `${kode}-${iso.slice(0, 4)}-${Stri
 
 // FR-03: alasan bila pengajuan tidak memenuhi syarat (kosong = lolos). Data mahasiswa harus sudah diverifikasi sebelum dievaluasi.
 export const evaluasiPengajuan = (m, kategoriDiizinkan, jumlahMagang, periode) => syaratPengajuan(m, jumlahMagang, kategoriDiizinkan, periode).filter((x) => !x.ok).map((x) => x.gagal);
+
+export function cekBatasPeriodeRekomendasi(periodeTerpakaiIds, idPeriodeSekarang) {
+  if (idPeriodeSekarang == null) return null;
+  const unik = [...new Set(periodeTerpakaiIds.filter((x) => x != null))];
+  if (!unik.includes(idPeriodeSekarang) && unik.length >= BATAS_PERIODE_REKOMENDASI) {
+    return `Pengajuan surat rekomendasi maksimal hanya dapat dilakukan di ${BATAS_PERIODE_REKOMENDASI} periode/semester yang berbeda. Anda sudah mengajukan pada ${BATAS_PERIODE_REKOMENDASI} periode sebelumnya.`;
+  }
+  return null;
+}
+
+export function validasiKelayakanAwal({ statusCuti, ipk, sedangCuti, konfirmasiTidakCuti, konfirmasiIpkLayak, periode, wajibKonfirmasi = true }) {
+  const minIpk = Number(periode?.min_ipk ?? 3);
+  if (statusCuti || sedangCuti === true || konfirmasiTidakCuti === false) {
+    return 'Mahasiswa yang sedang atau pernah cuti akademik tidak dapat mengajukan magang.';
+  }
+  if (wajibKonfirmasi && konfirmasiTidakCuti !== true) {
+    return 'Konfirmasi status cuti akademik wajib diisi.';
+  }
+  const galatIpk = validasiIpk(ipk);
+  if (galatIpk) return galatIpk;
+  if (Number(ipk) < minIpk || konfirmasiIpkLayak === false) {
+    return `IPK Anda tidak memenuhi syarat minimal (${minIpk.toFixed(2)}) untuk mengajukan magang.`;
+  }
+  if (wajibKonfirmasi && konfirmasiIpkLayak !== true) {
+    return 'Konfirmasi kelayakan IPK wajib diisi.';
+  }
+  return null;
+}
 
 // FR-09 / UI-16 (formulir "Tambah Periode"). Draft hanya wajib berisi identitas periode; dipublikasikan wajib berisi jadwal lengkap.
 const TANGGAL_OPSIONAL = ['tgl_pengumuman', 'tgl_mulai_pelaksanaan', 'tgl_selesai_pelaksanaan', 'tgl_buka_konversi', 'batas_konversi', 'tgl_buka_dokumen', 'batas_laporan'];
@@ -166,8 +204,12 @@ export function validasiPeriode(p) {
 
 export function validasiMataKuliah(m) {
   if (!/^[A-Za-z0-9-]{3,15}$/.test((m.kode_mk ?? '').trim())) return 'Kode mata kuliah 3–15 karakter (huruf, angka, tanda hubung).';
-  if (!teks(m.nama_mk, 50)) return 'Nama mata kuliah wajib diisi (maksimal 50 karakter).';
+  if (!teks(m.nama_mk, 70)) return 'Nama mata kuliah wajib diisi (maksimal 70 karakter).';
   if (!Number.isInteger(Number(m.sks)) || Number(m.sks) < 1 || Number(m.sks) > 6) return 'SKS harus 1–6.';
+  if (m.semester !== undefined && m.semester !== null && m.semester !== '') {
+    const sem = Number(m.semester);
+    if (!Number.isInteger(sem) || sem < 1 || sem > 8) return 'Semester mata kuliah harus 1–8.';
+  }
   return null;
 }
 

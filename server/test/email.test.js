@@ -50,7 +50,7 @@ await db.query("INSERT INTO periode_magang (tahun_akademik, gelombang, tgl_buka,
 
 test('notifikasi email terkirim di seluruh event utama dan tercatat di notifikasi_email', async () => {
   const rek = (await req('t-mhs', 'POST', '/mahasiswa/rekomendasi', {
-    body: { id_kategori: 2, nama_perusahaan: 'PT Email', kepada: 'HRD', alamat_perusahaan: 'Jakarta', tgl_mulai: '2027-01-01', tgl_selesai: '2027-03-31' },
+    body: { id_kategori: 2, nama_perusahaan: 'PT Email', kepada: 'HRD', alamat_perusahaan: 'Jakarta', tgl_mulai: '2027-01-01', tgl_selesai: '2027-03-31', ipk: 3.6, konfirmasi_tidak_cuti: true, konfirmasi_ipk_layak: true },
   })).data;
   for (const j of ['rangkuman_nilai', 'bukti_pembayaran', 'surat_izin_orang_tua']) {
     await req('t-mhs', 'POST', `/mahasiswa/rekomendasi/${rek.id}/dokumen/${j}`, { berkas: PDF });
@@ -114,7 +114,7 @@ test('email gagal saat SMTP bermasalah tetap meloloskan proses, tercatat gagal, 
 
   modeKirim = 'error';
   await req('t-mhs', 'POST', '/mahasiswa/rekomendasi', {
-    body: { id_kategori: 2, nama_perusahaan: 'PT Batch', kepada: 'HRD', alamat_perusahaan: 'Depok', tgl_mulai: '2027-01-01', tgl_selesai: '2027-03-01' },
+    body: { id_kategori: 2, nama_perusahaan: 'PT Batch', kepada: 'HRD', alamat_perusahaan: 'Depok', tgl_mulai: '2027-01-01', tgl_selesai: '2027-03-01', ipk: 3.6, konfirmasi_tidak_cuti: true, konfirmasi_ipk_layak: true },
   }).then(async ({ data: r }) => {
     for (const j of ['rangkuman_nilai', 'bukti_pembayaran', 'surat_izin_orang_tua']) await req('t-mhs', 'POST', `/mahasiswa/rekomendasi/${r.id}/dokumen/${j}`, { berkas: PDF });
     await req('t-mhs', 'POST', `/mahasiswa/rekomendasi/${r.id}/kirim`);

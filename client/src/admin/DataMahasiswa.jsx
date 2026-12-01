@@ -36,7 +36,7 @@ export function DetailMahasiswa() {
         <div className="kartu-kepala"><h2>Data diri</h2><Badge nilai={m.status_verifikasi} /></div>
         {m.catatan_verifikasi && <p className="banner-peringatan" style={{ margin: '12px 0' }}>Catatan sebelumnya: {m.catatan_verifikasi}</p>}
         <dl className="kv-grid" style={{ marginTop: 12 }}>
-          <div className="kv"><dt>IPK</dt><dd>{Number(m.ipk).toFixed(2)}</dd></div>
+          <div className="kv"><dt>IPK</dt><dd>{m.ipk != null ? Number(m.ipk).toFixed(2) : '–'}</dd></div>
           <div className="kv"><dt>Semester</dt><dd>{m.semester}</dd></div>
           <div className="kv"><dt>Nomor telepon</dt><dd>{m.no_telepon}</dd></div>
           <div className="kv"><dt>Mahasiswa aktif</dt><dd>{ya(m.status_aktif)}</dd></div>

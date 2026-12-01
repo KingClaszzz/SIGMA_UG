@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { jadwal, statusRentang, validasiProfil } from './rules.js';
+import { jadwal, statusRentang, validasiMataKuliah, validasiProfil } from './rules.js';
 
 test('status rentang mengikuti tanggal buka dan tutup', () => {
   assert.equal(statusRentang('2026-07-01', '2026-08-31', '2026-06-30'), 'akan_dibuka');
@@ -19,4 +19,10 @@ test('validasi profil menolak IPK di luar 0–4 dan telepon salah', () => {
   assert.match(validasiProfil({ ...ok, ipk: '4.5' }), /IPK/);
   assert.match(validasiProfil({ ...ok, no_telepon: '12345' }), /telepon/);
   assert.match(validasiProfil({ ...ok, alamat: 'Depok' }), /Alamat/);
+});
+
+test('validasi mata kuliah menerima nama 70 karakter termasuk tanda bintang', () => {
+  assert.equal(validasiMataKuliah({ kode_mk: 'PB011206', nama_mk: 'Etika dan Profesionalisme Teknologi Sistem Informasi', sks: 2, semester: 7 }), null);
+  assert.equal(validasiMataKuliah({ kode_mk: 'AK011305', nama_mk: 'Interaksi Manusia dan Komputer */**', sks: 3, semester: 5 }), null);
+  assert.match(validasiMataKuliah({ kode_mk: 'XX01', nama_mk: 'A'.repeat(71), sks: 2, semester: 5 }), /70/);
 });

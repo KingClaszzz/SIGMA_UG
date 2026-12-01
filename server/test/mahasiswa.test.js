@@ -12,6 +12,8 @@ const akun = {
   // akun yang sama dari dua perangkat (dua sesi Supabase berbeda)
   'token-c1': { auth_id: '33333333-3333-4333-8333-333333333333', email: 'c@uji.test', nama: 'Akun C', sesi: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
   'token-c2': { auth_id: '33333333-3333-4333-8333-333333333333', email: 'c@uji.test', nama: 'Akun C', sesi: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+  'token-d': { auth_id: '44444444-4444-4444-8444-444444444444', email: 'd@uji.test', nama: 'Akun D' },
+  'token-e': { auth_id: '55555555-5555-4555-8555-555555555555', email: 'e@uji.test', nama: 'Akun E' },
 };
 const server = buatApp({ db, storage, verifikasi: async (t) => akun[t] ?? null }).listen(0);
 test.after(() => server.close());
@@ -26,6 +28,8 @@ async function req(token, method, rute, { body, berkas } = {}) {
 }
 const A = (m, r, o) => req('token-a', m, `/mahasiswa${r}`, o);
 const B = (m, r, o) => req('token-b', m, `/mahasiswa${r}`, o);
+const D = (m, r, o) => req('token-d', m, `/mahasiswa${r}`, o);
+const E = (m, r, o) => req('token-e', m, `/mahasiswa${r}`, o);
 
 const PDF = Buffer.from('%PDF-1.4\n%contoh\n');
 const hari = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
@@ -34,7 +38,11 @@ const periode = async (tutup) => {
   const { rowCount } = await db.query('UPDATE periode_magang SET tahun_akademik = $1, tgl_buka = $2, tgl_tutup = $3, batas_konversi = $4, batas_laporan = $5', nilai);
   if (!rowCount) await db.query('INSERT INTO periode_magang (tahun_akademik, gelombang, tgl_buka, tgl_tutup, batas_konversi, batas_laporan) VALUES ($1, 1, $2, $3, $4, $5)', nilai);
 };
-const form = { id_kategori: 2, nama_perusahaan: 'PT Uji', kepada: 'HRD', alamat_perusahaan: 'Depok', tgl_mulai: '2026-11-01', tgl_selesai: '2027-01-31' };
+const form = {
+  id_kategori: 2, nama_perusahaan: 'PT Uji', kepada: 'HRD', alamat_perusahaan: 'Depok',
+  tgl_mulai: '2026-11-01', tgl_selesai: '2027-01-31', ipk: 3.4,
+  konfirmasi_tidak_cuti: true, konfirmasi_ipk_layak: true,
+};
 const akademik = { ipk: 3.4, semester: 7, no_telepon: '081234567890', alamat: 'Jl. Margonda Raya No. 100, Depok', status_aktif: true };
 
 test('akses ditolak tanpa token yang sah, dan hanya untuk peran mahasiswa', async () => {
@@ -61,13 +69,17 @@ test('alur mahasiswa dari data diri sampai dokumen akhir', async () => {
   assert.equal((await A('PUT', '/me', { body: { ...akademik, alamat: '1234567890' } })).status, 400); // alamat: harus memuat huruf
   assert.equal((await A('POST', '/riwayat', { body: { nama_perusahaan: 'PT Masa Depan', tahun: new Date().getFullYear() + 1 } })).status, 400); // riwayat tidak boleh di depan hari ini
 
-  // surat rekomendasi
+  // surat rekomendasi & validasi kelayakan awal
   assert.equal((await A('POST', '/rekomendasi', { body: form })).status, 409); // periode belum ada
   await periode(30);
+  assert.equal((await A('POST', '/rekomendasi', { body: { ...form, konfirmasi_tidak_cuti: undefined } })).status, 400);
+  assert.equal((await A('POST', '/rekomendasi', { body: { ...form, konfirmasi_ipk_layak: undefined } })).status, 400);
+  assert.equal((await A('POST', '/rekomendasi', { body: { ...form, konfirmasi_tidak_cuti: false } })).status, 400);
+  assert.equal((await A('POST', '/rekomendasi', { body: { ...form, ipk: 2.5 } })).status, 409); // IPK di bawah minimal
   assert.equal((await A('POST', '/rekomendasi', { body: { ...form, tgl_selesai: '2026-10-01' } })).status, 400);
   const { data: p } = await A('POST', '/rekomendasi', { body: form });
   assert.equal(p.status, 'draft');
-  assert.equal((await A('POST', `/rekomendasi/${p.id}/kirim`)).status, 400); // dokumen wajib belum ada
+  assert.equal(p.dokumen_syarat.every((x) => !x.wajib), true); // ke-4 dokumen bersifat opsional
   assert.equal((await A('POST', `/rekomendasi/${p.id}/dokumen/rangkuman_nilai`, { berkas: Buffer.from('bukan pdf') })).status, 400);
   for (const jenis of ['rangkuman_nilai', 'bukti_pembayaran', 'surat_izin_orang_tua']) {
     assert.equal((await A('POST', `/rekomendasi/${p.id}/dokumen/${jenis}`, { berkas: PDF })).status, 200);
@@ -198,4 +210,76 @@ test('magang mandiri tanpa konversi: lapor penerimaan, tercatat di riwayat, tida
   assert.equal((await A('GET', '/me')).data.riwayat_magang.some((r) => r.nama_perusahaan === 'PT Mandiri Uji' && r.sumber === 'sistem'), true);
   const pdf = await fetch(`http://localhost:${server.address().port}/api/mahasiswa/penerimaan/${n.id}/surat-penerimaan`, { headers: { Authorization: 'Bearer token-a' } });
   assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+});
+
+test('daftar profil tanpa IPK, isi IPK & kirim rekomendasi tanpa dokumen, batas 2 periode berbeda, dan auto-lock pasca periode ke-2', async () => {
+  // Daftar profil tanpa IPK; mahasiswa cuti ditolak sejak awal pengajuan
+  await periode(30);
+  const { semester, no_telepon, alamat, status_aktif } = akademik;
+  const regD = await D('PUT', '/me', { body: { nama: 'Mahasiswa D', npm: '11123401', semester, no_telepon: '081277770001', alamat, status_aktif, status_cuti: false } });
+  assert.deepEqual([regD.status, regD.data.ipk], [200, null]);
+
+  // Cuti ditolak meski mengirim konfirmasi salah
+  await E('PUT', '/me', { body: { nama: 'Mahasiswa E', npm: '11123402', semester, no_telepon: '081277770002', alamat, status_aktif, status_cuti: true } });
+  const tolakCuti = await E('POST', '/rekomendasi', { body: form });
+  assert.equal(tolakCuti.status, 409);
+
+  // Kirim pengajuan berkali-kali di periode 1 tanpa unggah dokumen apa pun (semua 4 dokumen opsional)
+  const { rows: [per1] } = await db.query('SELECT id_periode FROM periode_magang ORDER BY id_periode DESC LIMIT 1');
+  const d1a = await D('POST', '/rekomendasi', { body: { ...form, nama_perusahaan: 'PT P1-A', ipk: 3.65 } });
+  assert.equal(d1a.status, 201);
+  assert.equal((await D('GET', '/me')).data.ipk, 3.65); // tersinkron ke data mahasiswa
+  assert.equal((await D('POST', `/rekomendasi/${d1a.data.id}/kirim`)).status, 200); // tanpa upload dokumen apa pun tetap bisa submit
+
+  // Ajukan lagi di periode 1 yang sama (misal ditolak perusahaan): tetap diperbolehkan
+  const d1b = await D('POST', '/rekomendasi', { body: { ...form, nama_perusahaan: 'PT P1-B', ipk: 3.65 } });
+  assert.equal(d1b.status, 201);
+  assert.equal((await D('POST', `/rekomendasi/${d1b.data.id}/kirim`)).status, 200);
+
+  // Periode 2 berbeda: masih diperbolehkan (maksimal 2 periode berbeda)
+  const { rows: [per2] } = await db.query(
+    "INSERT INTO periode_magang (tahun_akademik, gelombang, nama_periode, semester, tgl_buka, tgl_tutup, batas_konversi, batas_laporan, status) VALUES ('ATA 2026/2027', 1, 'Gelombang 2', 'Genap', $1, $2, $3, $4, 'dipublikasikan') RETURNING id_periode",
+    [hari(-10), hari(30), hari(60), hari(120)],
+  );
+  const d2 = await D('POST', '/rekomendasi', { body: { ...form, nama_perusahaan: 'PT P2-A', ipk: 3.7 } });
+  assert.equal(d2.status, 201);
+  assert.equal((await D('POST', `/rekomendasi/${d2.data.id}/kirim`)).status, 200);
+
+  // Periode 3 berbeda: WAJIB ditolak
+  const { rows: [per3] } = await db.query(
+    "INSERT INTO periode_magang (tahun_akademik, gelombang, nama_periode, semester, tgl_buka, tgl_tutup, batas_konversi, batas_laporan, status) VALUES ('PTA 2027/2028', 1, 'Gelombang 3', 'Ganjil', $1, $2, $3, $4, 'dipublikasikan') RETURNING id_periode",
+    [hari(-5), hari(30), hari(60), hari(120)],
+  );
+  const rekInfo = (await D('GET', '/rekomendasi')).data;
+  assert.deepEqual([rekInfo.batas_periode.terpakai, rekInfo.batas_periode.maksimal, rekInfo.batas_periode.ditolak], [2, 2, true]);
+  const d3 = await D('POST', '/rekomendasi', { body: { ...form, nama_perusahaan: 'PT P3-Tolak', ipk: 3.7 } });
+  assert.equal(d3.status, 409);
+  assert.match(d3.data.error, /2 periode/);
+
+  // Simulasi selesai periode 1 & periode 2 -> riwayat magang lengkap & auto-lock akun
+  await db.query("UPDATE pengajuan_rekomendasi SET status = 'diterbitkan' WHERE id_pengajuan = ANY($1)", [[d1a.data.id, d2.data.id]]);
+  const locPdf = await storage.simpan(PDF, 'uji/surat');
+  await db.query("INSERT INTO surat (jenis_surat, nomor_surat, id_pengajuan, file_pdf) VALUES ('rekomendasi', 'REK-D1', $1, $2), ('rekomendasi', 'REK-D2', $3, $2)", [d1a.data.id, locPdf, d2.data.id]);
+  const { rows: [p1] } = await db.query("INSERT INTO penerimaan_magang (id_pengajuan, posisi, tgl_mulai, tgl_selesai, file_surat_penerimaan, pilih_konversi, status) VALUES ($1, 'QA', '2026-08-01', '2026-10-31', $2, false, 'selesai') RETURNING id_penerimaan", [d1a.data.id, locPdf]);
+  const { rows: [p2] } = await db.query("INSERT INTO penerimaan_magang (id_pengajuan, posisi, tgl_mulai, tgl_selesai, file_surat_penerimaan, pilih_konversi, status) VALUES ($1, 'BE', '2027-02-01', '2027-05-01', $2, true, 'selesai') RETURNING id_penerimaan", [d2.data.id, locPdf]);
+  const { rows: [kv2] } = await db.query("INSERT INTO pengajuan_konversi (id_penerimaan, file_silabus, status) VALUES ($1, $2, 'selesai') RETURNING id_konversi", [p2.id_penerimaan, locPdf]);
+  await db.query("INSERT INTO surat (jenis_surat, nomor_surat, id_konversi, file_pdf) VALUES ('konversi', 'KNV-D2', $1, $2)", [kv2.id_konversi, locPdf]);
+  await db.query("INSERT INTO dokumen_akhir (id_penerimaan, jenis_dokumen, file_dokumen, nama_asli, status_periksa) VALUES ($1, 'nilai_mitra', $2, 'nilai-be.pdf', 'disetujui')", [p2.id_penerimaan, locPdf]);
+
+  const meLocked = (await D('GET', '/me')).data;
+  assert.equal(meLocked.akun_terkunci, true);
+  const riw = (await D('GET', '/riwayat-magang')).data;
+  assert.equal(riw.akun_terkunci, true);
+  const entri2 = riw.daftar.find((x) => x.id === d2.data.id);
+  assert.deepEqual([entri2.semester, entri2.tahun_akademik, entri2.nama_perusahaan, entri2.surat_rekomendasi.nomor_surat, entri2.konversi.surat_konversi.nomor_surat, entri2.nilai_magang.nama_berkas], [7, 'ATA 2026/2027', 'PT P2-A', 'REK-D2', 'KNV-D2', 'nilai-be.pdf']);
+  assert.equal((await req('token-d', 'GET', `/mahasiswa/riwayat-magang/${p2.id_penerimaan}/nilai`)).tipe, 'application/pdf');
+  assert.equal((await req('token-d', 'GET', `/mahasiswa/rekomendasi/${d2.data.id}/surat`)).tipe, 'application/pdf');
+  assert.equal((await req('token-d', 'GET', `/mahasiswa/konversi/${kv2.id_konversi}/surat`)).tipe, 'application/pdf');
+
+  // Rute selain riwayat & arsip terkunci
+  const lockDashboard = await D('GET', '/dashboard');
+  assert.deepEqual([lockDashboard.status, lockDashboard.data.kode], [403, 'AKUN_TERKUNCI']);
+  assert.equal((await D('PUT', '/me', { body: { ...akademik, npm: '11123401', nama: 'Mahasiswa D' } })).status, 403);
+  assert.equal((await D('POST', '/rekomendasi', { body: form })).status, 403);
+  assert.ok(per1 && per2 && per3 && p1);
 });

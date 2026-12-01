@@ -39,13 +39,13 @@ export default function Dashboard() {
         <div>
           <h1>Dashboard Admin Prodi</h1>
           <p>Selamat datang di SIGMA UG. Kelola pengajuan dan pantau seluruh proses administrasi magang mahasiswa.</p>
-          <p className="banner-kecil">{periode ? `Tahun Akademik ${periode.tahun_akademik.slice(4)} · Gelombang ${periode.gelombang} · Periode Aktif` : 'Belum ada periode magang yang dipublikasikan'}</p>
+          <p className="banner-kecil">{periode ? `Tahun Akademik ${periode.tahun_akademik} · Gelombang ${periode.gelombang} · Periode Aktif` : 'Belum ada periode magang yang dipublikasikan'}</p>
         </div>
       </section>
 
       <section className="ringkas-grid">
         <Kartu to="/admin/akun" ikon="stat-dosen" angka={r.total_mahasiswa} label="Total Mahasiswa" />
-        <Kartu to="/admin/rekomendasi?status=diajukan" ikon="nav-surat" angka={r.surat_menunggu} label="Pengajuan Surat Menunggu Pemeriksaan" />
+        <Kartu to="/admin/rekomendasi?status=diajukan" ikon="nav-surat" angka={r.surat_menunggu} label="Pengajuan Surat Rekomendasi Menunggu Pemeriksaan" />
         <Kartu to="/admin/konversi?status=diajukan" ikon="nav-konversi" angka={r.konversi_menunggu} label="Pengajuan Konversi Menunggu Pemeriksaan" />
         <Kartu to="/admin/penugasan" ikon="stat-batas" angka={r.belum_dosen} label="Belum Memiliki Dosen Pendamping" />
         <Kartu to="/admin/monitoring" ikon="stat-dosen" angka={r.sedang_magang} label="Mahasiswa Sedang Magang" />

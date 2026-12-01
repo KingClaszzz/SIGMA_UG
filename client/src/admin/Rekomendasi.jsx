@@ -194,7 +194,7 @@ export function DetailRekomendasiAdmin() {
   const m = p.mahasiswa;
   const terverifikasi = m.status_verifikasi === 'terverifikasi';
   const berkas = DOKUMEN.map(([jenis, label]) => {
-    const d = p.dokumen.find((x) => x.jenis === jenis);
+    const d = (p.dokumen ?? []).find((x) => x.jenis === jenis);
     return { kunci: jenis, label, nama: d?.nama, pada: d?.diunggah_pada, path: d ? `/admin/rekomendasi/${p.id}/dokumen/${jenis}` : null };
   });
   const terbit = p.status === 'diterbitkan';
@@ -218,6 +218,8 @@ export function DetailRekomendasiAdmin() {
               <div><dt>Nama</dt><dd>{m.nama}</dd></div>
               <div><dt>NPM</dt><dd>{m.npm}</dd></div>
               <div><dt>Semester / TA</dt><dd>{m.semester}{p.tahun_akademik ? ` / ${p.tahun_akademik}` : ''}</dd></div>
+              <div><dt>IPK</dt><dd>{m.ipk != null ? Number(m.ipk).toFixed(2) : '–'}</dd></div>
+              <div><dt>Status Cuti</dt><dd>{m.status_cuti ? 'Pernah / Sedang Cuti' : 'Tidak Pernah Cuti'}</dd></div>
               <div><dt>Program Studi</dt><dd>Sistem Informasi</dd></div>
               <div><dt>Fakultas</dt><dd>FIKTI</dd></div>
               <div><dt>No. HP</dt><dd>{m.no_telepon}</dd></div>
@@ -238,7 +240,7 @@ export function DetailRekomendasiAdmin() {
                   <tbody>
                     {p.syarat.daftar.map((x) => (
                       <tr key={x.label}>
-                        <td>{x.label}{x.label.startsWith('IPK') ? ` (diinput mahasiswa: ${Number(m.ipk).toFixed(2)})` : ''}</td>
+                        <td>{x.label}{x.label.startsWith('IPK') ? ` (diinput mahasiswa: ${m.ipk != null ? Number(m.ipk).toFixed(2) : '–'})` : ''}</td>
                         <td><StatusSyarat ok={x.ok} terverifikasi={terverifikasi} /></td>
                       </tr>
                     ))}
@@ -249,10 +251,12 @@ export function DetailRekomendasiAdmin() {
             </section>
           )}
 
-          <section className="kartu">
-            <h2>Dokumen Pendukung</h2>
-            <DaftarPratinjau berkas={berkas} />
-          </section>
+          {Array.isArray(p.dokumen) && (
+            <section className="kartu">
+              <h2>Dokumen Pendukung</h2>
+              <DaftarPratinjau berkas={berkas} />
+            </section>
+          )}
         </div>
 
         <div className="kolom-samping">

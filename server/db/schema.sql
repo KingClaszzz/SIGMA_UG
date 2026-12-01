@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS mahasiswa (
   id_mahasiswa SERIAL PRIMARY KEY,
   id_user INTEGER NOT NULL UNIQUE REFERENCES users (id_user),
   npm VARCHAR(10) NOT NULL UNIQUE,
-  ipk NUMERIC(3, 2) NOT NULL CHECK (ipk BETWEEN 0 AND 4),
+  ipk NUMERIC(3, 2) CHECK (ipk IS NULL OR ipk BETWEEN 0 AND 4),
   semester SMALLINT NOT NULL CHECK (semester >= 1),
   no_telepon VARCHAR(15) NOT NULL,
   status_aktif BOOLEAN NOT NULL,
@@ -154,11 +154,15 @@ CREATE TABLE IF NOT EXISTS pengajuan_konversi (
 CREATE TABLE IF NOT EXISTS mata_kuliah (
   id_matkul SERIAL PRIMARY KEY,
   kode_mk VARCHAR(15) NOT NULL UNIQUE,
-  nama_mk VARCHAR(50) NOT NULL,
-  sks SMALLINT NOT NULL CHECK (sks BETWEEN 1 AND 6)
+  nama_mk VARCHAR(70) NOT NULL,
+  sks SMALLINT NOT NULL CHECK (sks BETWEEN 1 AND 6),
+  semester SMALLINT CHECK (semester IS NULL OR semester BETWEEN 1 AND 8)
 );
--- mata_kuliah.semester sempat ditambahkan lalu dicabut agar sama dengan SDD v2 (Tabel 12).
-ALTER TABLE mata_kuliah DROP COLUMN IF EXISTS semester;
+ALTER TABLE mata_kuliah ALTER COLUMN nama_mk TYPE VARCHAR(70);
+ALTER TABLE mata_kuliah ADD COLUMN IF NOT EXISTS semester SMALLINT;
+DO $$ BEGIN
+  ALTER TABLE mata_kuliah ADD CONSTRAINT mata_kuliah_semester_sah CHECK (semester IS NULL OR semester BETWEEN 1 AND 8);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 CREATE TABLE IF NOT EXISTS detail_konversi (
   id_detail SERIAL PRIMARY KEY,
@@ -241,6 +245,9 @@ ALTER TABLE dokumen_pengajuan ADD COLUMN IF NOT EXISTS diunggah_pada TIMESTAMPTZ
 ALTER TABLE detail_konversi ADD COLUMN IF NOT EXISTS keterangan VARCHAR(200); -- kolom "Keterangan" pada hasil pemetaan
 
 ALTER TABLE mahasiswa ADD COLUMN IF NOT EXISTS alamat VARCHAR(200); -- tercetak pada surat rekomendasi
+ALTER TABLE mahasiswa ALTER COLUMN ipk DROP NOT NULL;
+ALTER TABLE pengajuan_rekomendasi ADD COLUMN IF NOT EXISTS ipk NUMERIC(3, 2);
+ALTER TABLE pengajuan_rekomendasi ADD COLUMN IF NOT EXISTS semester SMALLINT;
 
 -- Desain dosen: pemeriksaan ulang, batas revisi, tanda tangan laporan, riwayat dokumen, notifikasi dosen.
 ALTER TABLE dosen ADD COLUMN IF NOT EXISTS notif_dibaca_pada TIMESTAMPTZ NOT NULL DEFAULT now();
