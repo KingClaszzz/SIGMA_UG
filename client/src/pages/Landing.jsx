@@ -1,6 +1,6 @@
 // HALAMAN PUBLIK (tanpa login). Dasar visual dari Figma "Landing Page", disesuaikan untuk web:
 // ukuran fluid, header menempel, hero beranimasi, dan beberapa seksi tambahan.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { icon, logo } from '../assets';
 import Maskot from '../components/Maskot.jsx';
@@ -34,6 +34,11 @@ const langkah = [
   ['step-send-1', 'Surat Terbit Otomatis', 'Unduh surat rekomendasi langsung dari akunmu.'],
   ['step-send-2', 'Surat Perusahaan', 'Kirim surat penerimaan dan silabus perusahaan.'],
   ['step-reg', 'Konversi SKS', 'Pantau hasil konversi dan unduh surat final.'],
+];
+
+const navigasi = [
+  ['periode', 'Periode Magang'], ['tahapan', 'Tahapan'],
+  ['syarat', 'Syarat'], ['tanya', 'Tanya Jawab'],
 ];
 
 // Syarat mengikuti BR-02 dan BR-03 pada SRS.
@@ -76,7 +81,7 @@ function KartuPeriode({ j }) {
   const [label, kelas, dot] = statusPeriode[j.status];
   const sisa = j.status === 'dibuka' ? sisaHari(j.tutup) : null;
   return (
-    <article className={`kartu-periode reveal ${k.warna}`}>
+    <article className={`kartu-periode ${k.warna}${j.status === 'dibuka' ? ' periode-aktif' : ''}`} data-amati>
       <div className="kartu-atas">
         <span className="pil-bulan">{labelBulan(j.buka, j.tutup)}</span>
         {sisa !== null && <span className="sisa">{sisa} hari lagi</span>}
@@ -113,17 +118,44 @@ function VisualHero() {
 export default function Landing() {
   const { data: periode, error: galatPeriode } = useApi('/publik/periode');
   const [menempel, setMenempel] = useState(false);
+  const [bagianAktif, setBagianAktif] = useState(null);
+  const halaman = useRef(null);
+  const pengajuanDibuka = periode?.jadwal?.some((j) => j.jenis === 'pengajuan' && j.status === 'dibuka');
 
   useEffect(() => {
-    const gulir = () => setMenempel(window.scrollY > 8);
+    const root = halaman.current;
+    const bagian = navigasi.map(([id]) => document.getElementById(id));
+    const header = root.querySelector('.lp-header');
+    const orb = root.querySelector('.orb-kecil');
+    let frame = 0;
+    function perbarui() {
+      frame = 0;
+      setMenempel(window.scrollY > 8);
+      const batas = header.offsetHeight + Math.min(window.innerHeight * 0.18, 140);
+      const aktif = bagian.find((el) => {
+        const posisi = el.getBoundingClientRect();
+        return posisi.top <= batas && posisi.bottom > batas;
+      });
+      setBagianAktif(aktif?.id ?? null);
+      orb.style.setProperty('--geser', `${Math.max(0, Math.min(16, window.scrollY * 0.035))}px`);
+    }
+    const gulir = () => { if (!frame) frame = requestAnimationFrame(perbarui); };
     gulir();
     window.addEventListener('scroll', gulir, { passive: true });
-    return () => window.removeEventListener('scroll', gulir);
+    window.addEventListener('resize', gulir);
+    const ukuran = new ResizeObserver(gulir);
+    ukuran.observe(root);
+    return () => {
+      window.removeEventListener('scroll', gulir);
+      window.removeEventListener('resize', gulir);
+      ukuran.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   // Elemen .reveal muncul halus saat masuk layar; tanpa IntersectionObserver langsung tampil.
   useEffect(() => {
-    const el = document.querySelectorAll('.lp .reveal:not(.tampil)');
+    const el = halaman.current.querySelectorAll(':is(.reveal, [data-amati]):not(.tampil)');
     if (!('IntersectionObserver' in window)) return el.forEach((e) => e.classList.add('tampil'));
     const io = new IntersectionObserver((hasil) => hasil.forEach((h) => {
       if (h.isIntersecting) { h.target.classList.add('tampil'); io.unobserve(h.target); }
@@ -133,15 +165,14 @@ export default function Landing() {
   }, [periode]);
 
   return (
-    <div className="lp">
+    <div className="lp" ref={halaman}>
       <header className={`lp-header${menempel ? ' menempel' : ''}`}>
         <div className="wrap lp-header-isi">
           <Merek />
           <nav aria-label="Navigasi utama">
-            <a href="#periode">Periode Magang</a>
-            <a href="#tahapan">Tahapan</a>
-            <a href="#syarat">Syarat</a>
-            <a href="#tanya">Tanya Jawab</a>
+            {navigasi.map(([id, label]) => (
+              <a key={id} href={`#${id}`} aria-current={bagianAktif === id ? 'location' : undefined}>{label}</a>
+            ))}
           </nav>
           <Link to="/masuk" className="btn-masuk">Masuk</Link>
         </div>
@@ -155,14 +186,13 @@ export default function Landing() {
               SIGMA UG menginformasikan syarat mahasiswa, periode pengajuan surat permohonan magang, konfirmasi penerimaan, hingga konversi mata kuliah magang bagi seluruh mahasiswa Prodi Sistem Informasi.
             </p>
             <div className="hero-aksi masuk" style={{ '--urut': 3 }}>
-              <Link to="/masuk" className="btn-utama">
-                Ajukan Surat Rekomendasi
-                <img src={icon('arrow-right')} alt="" width="22" height="22" />
-              </Link>
-              <a href="#periode" className="btn-garis">
-                <img src={icon('calendar-lg')} alt="" width="22" height="22" />
-                Lihat Periode Magang
-              </a>
+              {pengajuanDibuka ? <>
+                <Link to="/masuk" className="btn-utama">Ajukan Surat Rekomendasi <img src={icon('arrow-right')} alt="" width="22" height="22" /></Link>
+                <a href="#periode" className="btn-garis"><img src={icon('calendar-lg')} alt="" width="22" height="22" /> Lihat Periode Magang</a>
+              </> : <>
+                <a href="#periode" className="btn-utama">Lihat Periode Magang <img src={icon('arrow-right')} alt="" width="22" height="22" /></a>
+                <Link to="/masuk" className="btn-garis">Masuk Mahasiswa</Link>
+              </>}
             </div>
             <ul className="hero-poin masuk" style={{ '--urut': 4 }}>
               <li>Satu pintu</li>
@@ -196,7 +226,7 @@ export default function Landing() {
             )}
           </div>
           {periode?.tersedia && (periode.tgl_pengumuman || periode.tgl_mulai_pelaksanaan || periode.tgl_selesai_pelaksanaan || periode.batas_laporan) && (
-            <div className="jadwal-rinci reveal">
+            <div className="jadwal-rinci">
               {periode.tgl_pengumuman && (
                 <div>
                   <small>Pengumuman / Konfirmasi</small>
@@ -225,9 +255,9 @@ export default function Landing() {
       <section id="tahapan" className="tahapan wrap">
         <h2 className="reveal">Tahapan Program Magang</h2>
         <p className="tahapan-sub reveal">Lima langkah dari pengajuan surat sampai surat konversi di tangan Anda.</p>
-        <ol className="langkah">
+        <ol className="langkah" data-amati>
           {langkah.map(([ikon, judul, isi], i) => (
-            <li key={judul} className="reveal" style={{ '--urut': i }}>
+            <li key={judul} style={{ '--urut': i }}>
               <span className="lingkar"><img src={icon(ikon)} alt="" width="34" height="34" /></span>
               <span className="nomor">{String(i + 1).padStart(2, '0')}</span>
               <h3>{judul}</h3>
