@@ -38,8 +38,9 @@ const periode = async (tutup) => {
   const { rowCount } = await db.query('UPDATE periode_magang SET tahun_akademik = $1, tgl_buka = $2, tgl_tutup = $3, batas_konversi = $4, batas_laporan = $5', nilai);
   if (!rowCount) await db.query('INSERT INTO periode_magang (tahun_akademik, gelombang, tgl_buka, tgl_tutup, batas_konversi, batas_laporan) VALUES ($1, 1, $2, $3, $4, $5)', nilai);
 };
+// Sama seperti formulir mahasiswa sekarang: tanpa id_kategori (kategori perusahaan tidak lagi dipilih).
 const form = {
-  id_kategori: 2, nama_perusahaan: 'PT Uji', kepada: 'HRD', alamat_perusahaan: 'Depok',
+  nama_perusahaan: 'PT Uji', kepada: 'HRD', alamat_perusahaan: 'Depok',
   tgl_mulai: '2026-11-01', tgl_selesai: '2027-01-31', ipk: 3.4,
   konfirmasi_tidak_cuti: true, konfirmasi_ipk_layak: true,
 };
@@ -77,8 +78,10 @@ test('alur mahasiswa dari data diri sampai dokumen akhir', async () => {
   assert.equal((await A('POST', '/rekomendasi', { body: { ...form, konfirmasi_tidak_cuti: false } })).status, 400);
   assert.equal((await A('POST', '/rekomendasi', { body: { ...form, ipk: 2.5 } })).status, 409); // IPK di bawah minimal
   assert.equal((await A('POST', '/rekomendasi', { body: { ...form, tgl_selesai: '2026-10-01' } })).status, 400);
+  assert.equal((await A('POST', '/rekomendasi', { body: { ...form, id_kategori: 999 } })).status, 400); // kategori yang dikirim harus ada
   const { data: p } = await A('POST', '/rekomendasi', { body: form });
   assert.equal(p.status, 'draft');
+  assert.deepEqual([p.id_kategori, p.kategori], [null, null]); // kategori perusahaan tidak lagi dipilih mahasiswa
   assert.equal(p.dokumen_syarat.every((x) => !x.wajib), true); // ke-4 dokumen bersifat opsional
   assert.equal((await A('POST', `/rekomendasi/${p.id}/dokumen/rangkuman_nilai`, { berkas: Buffer.from('bukan pdf') })).status, 400);
   for (const jenis of ['rangkuman_nilai', 'bukti_pembayaran', 'surat_izin_orang_tua']) {
@@ -142,7 +145,9 @@ test('periode publik terbaca tanpa login', async () => {
 
 test('anti-spam: maksimal 3 kali kirim surat rekomendasi per 7 hari, pengajuan ditolak tetap dihitung', async () => {
   await periode(30);
-  const { data: p } = await A('POST', '/rekomendasi', { body: { ...form, nama_perusahaan: 'PT Spam' } });
+  const { data: p } = await A('POST', '/rekomendasi', { body: { ...form, id_kategori: 2, nama_perusahaan: 'PT Spam' } }); // klien lama masih boleh mengirim kategori
+  assert.equal(p.kategori, 'BUMN');
+  assert.equal((await A('PUT', `/rekomendasi/${p.id}`, { body: { ...form, nama_perusahaan: 'PT Spam' } })).data.kategori, 'BUMN'); // menyimpan tanpa kategori tidak menghapus yang lama
   for (const jenis of ['rangkuman_nilai', 'bukti_pembayaran', 'surat_izin_orang_tua']) await A('POST', `/rekomendasi/${p.id}/dokumen/${jenis}`, { berkas: PDF });
   const { rows: [u] } = await db.query("SELECT id_user FROM users WHERE email = 'a@uji.test'");
   const catat = (hariLalu) => db.query("INSERT INTO riwayat_status (jenis_objek, id_objek, status_baru, diubah_oleh, diubah_pada) VALUES ('pengajuan_rekomendasi', 999, 'diajukan', $1, now() - make_interval(days => $2))", [u.id_user, hariLalu]);
@@ -158,8 +163,15 @@ test('anti-spam: maksimal 3 kali kirim surat rekomendasi per 7 hari, pengajuan d
 
 test('logbook: unggah PDF opsional; notifikasi mahasiswa', async () => {
   const dok = (await A('GET', '/dokumen-magang')).data;
-  assert.deepEqual([dok.template_laporan_tersedia, dok.template_laporan_nama], [true, 'Template_Laporan_Akhir.pdf']); // sementara berkas contoh Laporan Magang
-  assert.equal((await A('GET', '/dokumen-magang/laporan_akhir/template')).tipe, 'application/pdf');
+  assert.deepEqual([dok.template_laporan_tersedia, dok.template_laporan_nama], [true, 'Template_Laporan_Akhir.docx']);
+  assert.match((await A('GET', '/dokumen-magang/laporan_akhir/template')).tipe, /wordprocessingml\.document/);
+
+  // Pedoman Magang SI: PDF yang bisa dibaca siapa pun yang berperan mahasiswa, bahkan sebelum punya magang berjalan atau data diri
+  const pedoman = await fetch(`http://localhost:${server.address().port}/api/mahasiswa/dokumen-magang/pedoman`, { headers: { Authorization: 'Bearer token-b' } });
+  assert.equal(pedoman.status, 200);
+  assert.equal(pedoman.headers.get('content-type'), 'application/pdf');
+  assert.equal(Buffer.from(await pedoman.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+  assert.equal((await req(null, 'GET', '/mahasiswa/dokumen-magang/pedoman')).status, 401);
 
   await db.query("INSERT INTO riwayat_status (jenis_objek, id_objek, status_lama, status_baru) SELECT 'pengajuan_konversi', max(id_konversi), 'diproses', 'diterbitkan' FROM pengajuan_konversi");
   const n = (await A('GET', '/notifikasi')).data;

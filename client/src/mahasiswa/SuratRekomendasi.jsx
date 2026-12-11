@@ -67,7 +67,7 @@ function Kepala({ judul, sub, denganPeriode = false }) {
   );
 }
 
-const formAwal = { nama_perusahaan: '', kepada: '', alamat_perusahaan: '', id_kategori: '', tgl_mulai: '', tgl_selesai: '', ipk: '' };
+const formAwal = { nama_perusahaan: '', kepada: '', alamat_perusahaan: '', tgl_mulai: '', tgl_selesai: '', ipk: '' };
 
 export function AjukanRekomendasi() {
   const { me, muatMe, periode } = useOutletContext();
@@ -103,7 +103,6 @@ export function AjukanRekomendasi() {
         nama_perusahaan: p.nama_perusahaan,
         kepada: p.kepada,
         alamat_perusahaan: p.alamat_perusahaan,
-        id_kategori: p.id_kategori,
         tgl_mulai: p.tgl_mulai,
         tgl_selesai: p.tgl_selesai,
         ipk: p.ipk != null ? String(p.ipk) : (me?.ipk != null ? String(me.ipk) : ''),
@@ -149,7 +148,7 @@ export function AjukanRekomendasi() {
 
   return (
     <div className="halaman">
-      <Kepala denganPeriode judul="Ajukan Surat Rekomendasi Magang" sub={tahap === 0 ? 'Data akademik terisi otomatis dari data diri Anda. Lengkapi data perusahaan tujuan.' : 'Unggah dokumen untuk mendapatkan surat rekomendasi dari Program Studi.'} />
+      <Kepala denganPeriode judul="Ajukan Surat Rekomendasi Magang" sub={tahap === 0 ? 'Data akademik terisi otomatis dari data diri Anda. Lengkapi data perusahaan tujuan.' : 'Unggah dokumen pendukung (opsional, boleh dilewati), lalu ajukan pengajuan untuk mendapatkan surat rekomendasi dari Program Studi.'} />
       {!bukaPengajuan && <p className="banner-peringatan" role="status"><strong>Pengajuan sedang tidak dibuka</strong>Anda dapat mengajukan lagi saat periode pengajuan dibuka.</p>}
       {batasPeriode?.ditolak && <p className="banner-galat" role="status"><strong>Batas periode pengajuan tercapai</strong>{batasPeriode.pesan}</p>}
       {cutiTerblokir && <p className="banner-galat" role="status"><strong>Tidak memenuhi syarat pengajuan</strong>Mahasiswa yang sedang atau pernah cuti akademik tidak dapat mengajukan magang.</p>}
@@ -195,13 +194,7 @@ export function AjukanRekomendasi() {
             <div className="grid-form">
               <label>Nama perusahaan *<input required maxLength={150} value={form.nama_perusahaan} onChange={ubah('nama_perusahaan')} /></label>
               <label>Kepada / Jabatan *<input required maxLength={100} value={form.kepada} onChange={ubah('kepada')} /></label>
-              <label>Kategori perusahaan *
-                <select required value={form.id_kategori} onChange={ubah('id_kategori')}>
-                  <option value="">Pilih kategori</option>
-                  {daftar?.kategori.map((k) => <option key={k.id} value={k.id}>{k.nama_kategori}</option>)}
-                </select>
-              </label>
-              <label>Alamat perusahaan *<input required maxLength={500} value={form.alamat_perusahaan} onChange={ubah('alamat_perusahaan')} /></label>
+              <label className="penuh">Alamat perusahaan *<input required maxLength={500} value={form.alamat_perusahaan} onChange={ubah('alamat_perusahaan')} /></label>
             </div>
 
             <h3 className="seksi">C. Rencana Magang</h3>
@@ -219,18 +212,19 @@ export function AjukanRekomendasi() {
           </form>
         ) : (
           <section className="kartu">
-            <h3 className="seksi">Unggah Dokumen Persyaratan</h3>
+            <h3 className="seksi">Unggah Dokumen Pendukung (Opsional)</h3>
+            <p className="banner-info" role="status"><strong>Bagian ini OPSIONAL dan bisa di-skip</strong>Mengunggah dokumen tidak wajib. Anda boleh melewatinya dan langsung menekan “Ajukan Pengajuan”.</p>
             {syarat.length > 0 && (
               <div className="syarat-dok">
                 {syarat.map((x) => (
                   <div key={x.jenis}>
-                    <div className="judul-dok">{x.label}<span className={`pil${x.wajib ? ' wajib' : ''}`}>{x.wajib ? 'Wajib' : 'Opsional'}</span></div>
+                    <div className="judul-dok">{x.label}<span className={`pil${x.wajib ? ' wajib' : ''}`}>{x.wajib ? 'Wajib' : 'OPSIONAL · bisa di-skip'}</span></div>
                     <Upload berkas={x.berkas} tautan={`/mahasiswa/rekomendasi/${draft.id}/dokumen/${x.jenis}`} onPilih={unggah(x.jenis)} onHapus={hapus(x.jenis)} />
                   </div>
                 ))}
               </div>
             )}
-            <p className="banner-info" style={{ marginTop: 16 }}>Catatan: IPK dan nilai akademik yang diinput akan diperiksa secara manual oleh Admin Prodi berdasarkan dokumen dan data akademik resmi. Pastikan seluruh dokumen wajib sudah diunggah sebelum mengajukan.</p>
+            <p className="banner-info" style={{ marginTop: 16 }}>Catatan: IPK dan nilai akademik yang diinput akan diperiksa secara manual oleh Admin Prodi berdasarkan dokumen dan data akademik resmi. Unggahan dokumen di atas bersifat opsional, jadi Anda bisa langsung mengajukan tanpa mengunggahnya.</p>
             {galat && <p className="pesan galat" role="alert" style={{ marginTop: 16 }}>{galat}</p>}
             <div className="baris-aksi">
               <button type="button" className="btn garis" onClick={() => setTahap(0)}>Kembali</button>

@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS pengajuan_rekomendasi (
   id_pengajuan SERIAL PRIMARY KEY,
   id_mahasiswa INTEGER NOT NULL REFERENCES mahasiswa (id_mahasiswa),
   id_periode INTEGER REFERENCES periode_magang (id_periode),
-  id_kategori INTEGER NOT NULL REFERENCES kategori_perusahaan (id_kategori),
+  id_kategori INTEGER REFERENCES kategori_perusahaan (id_kategori),
   nama_perusahaan VARCHAR(150) NOT NULL,
   kepada VARCHAR(100) NOT NULL,
   alamat_perusahaan TEXT NOT NULL,
@@ -248,6 +248,7 @@ ALTER TABLE mahasiswa ADD COLUMN IF NOT EXISTS alamat VARCHAR(200); -- tercetak 
 ALTER TABLE mahasiswa ALTER COLUMN ipk DROP NOT NULL;
 ALTER TABLE pengajuan_rekomendasi ADD COLUMN IF NOT EXISTS ipk NUMERIC(3, 2);
 ALTER TABLE pengajuan_rekomendasi ADD COLUMN IF NOT EXISTS semester SMALLINT;
+ALTER TABLE pengajuan_rekomendasi ALTER COLUMN id_kategori DROP NOT NULL; -- formulir mahasiswa tidak lagi memilih kategori perusahaan (SDD tabel 9: FK tanpa Not Null)
 
 -- Desain dosen: pemeriksaan ulang, batas revisi, tanda tangan laporan, riwayat dokumen, notifikasi dosen.
 ALTER TABLE dosen ADD COLUMN IF NOT EXISTS notif_dibaca_pada TIMESTAMPTZ NOT NULL DEFAULT now();

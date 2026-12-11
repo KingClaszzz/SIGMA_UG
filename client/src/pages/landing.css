@@ -43,6 +43,8 @@
 .btn-utama:hover img { transform: translateX(4px); }
 .btn-garis { background: #fff; border: 1px solid var(--lp-garis); }
 .btn-garis:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(49, 22, 82, 0.1); }
+.btn-wa .ikon-wa, .tautan-wa .ikon-wa { flex: none; color: #25d366; }
+.btn-wa:hover { border-color: #25d366; }
 .hero-poin { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 28px 0 0; padding: 0; list-style: none; font-size: 13px; color: #5a4c6d; }
 .hero-poin li { display: flex; align-items: center; gap: 8px; }
 .hero-poin li::before { content: '✓'; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #dcfce7; font-size: 11px; font-weight: 700; color: #166534; }
@@ -148,7 +150,7 @@
 .footer-judul { margin-bottom: 6px; font-size: 12px; letter-spacing: 0.06em; color: rgba(0, 0, 0, 0.4); }
 .footer-kol a { width: fit-content; transition: color 0.15s; }
 .footer-kol a:hover { color: var(--lp-ungu); }
-.kontak p:not(.footer-judul) { display: flex; align-items: center; gap: 8px; }
+.kontak p:not(.footer-judul), .footer-kol a.tautan-wa { display: flex; align-items: center; gap: 8px; }
 .hak-cipta { padding: 18px 16px 24px; border-top: 1px solid rgba(0, 0, 0, 0.1); text-align: center; font-size: 13px; color: rgba(0, 0, 0, 0.65); }
 
 @media (max-width: 1000px) {

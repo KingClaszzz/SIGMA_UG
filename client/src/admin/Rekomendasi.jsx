@@ -265,7 +265,7 @@ export function DetailRekomendasiAdmin() {
             <dl className="kv-polos">
               <div><dt>Perusahaan</dt><dd>{p.nama_perusahaan}</dd></div>
               <div><dt>Kepada</dt><dd>{p.kepada}</dd></div>
-              <div><dt>Kategori</dt><dd>{p.kategori}</dd></div>
+              {p.kategori && <div><dt>Kategori</dt><dd>{p.kategori}</dd></div>}
               <div><dt>Rencana magang</dt><dd>{tanggalPanjang(p.tgl_mulai)} s.d. {tanggalPanjang(p.tgl_selesai)}</dd></div>
               <div className="lebar"><dt>Alamat</dt><dd>{p.alamat_perusahaan}</dd></div>
             </dl>

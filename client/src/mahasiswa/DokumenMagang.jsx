@@ -182,9 +182,13 @@ export default function DokumenMagang() {
 
   return (
     <div className="halaman">
-      <header className="masuk">
-        <h1 className="judul">Dokumen Magang</h1>
-        <p className="sub">{SUB[tab] ?? SUB.ringkasan}</p>
+      <header className="halaman-kepala masuk">
+        <div>
+          <h1 className="judul">Dokumen Magang</h1>
+          <p className="sub">{SUB[tab] ?? SUB.ringkasan}</p>
+        </div>
+        {/* Satu tombol: PDF terbuka di tab baru (penampil PDF peramban punya tombol unduh; di ponsel PDF diunduh/dibuka aplikasi PDF). */}
+        <TautanBerkas className="btn kuning" path="/mahasiswa/dokumen-magang/pedoman">Baca / Unduh Pedoman Magang SI</TautanBerkas>
       </header>
       <Tabs items={TAB} />
       {error ? <p className="pesan galat" role="alert">{error.message}</p> : isi ?? <p className="kosong">Halaman tidak ditemukan.</p>}

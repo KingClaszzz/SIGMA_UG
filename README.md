@@ -96,6 +96,7 @@ APP_URL=http://localhost:5173
 ```env
 VITE_SUPABASE_URL=https://xxxx.supabase.co
 VITE_SUPABASE_ANON_KEY=your_anon_public_key
+VITE_WA_GROUP_URL=https://chat.whatsapp.com/kode-undangan-grup   # opsional: link grup WhatsApp di Landing Page
 ```
 
 ### 4. Konfigurasi Supabase
@@ -158,5 +159,5 @@ npm test
   - Rate limiting ([server/batas.js](server/batas.js)): 600 permintaan/menit per IP, 90 aksi tulis/10 menit untuk mahasiswa (5× lebih longgar untuk admin dan dosen), serta pemblokiran sementara setelah 60 token tidak valid/5 menit per IP. *(Catatan: pembatas tersimpan di memori satu proses; gunakan Redis bila menjalankan banyak instance/serverless).*
 - **Validasi Berkas & Header Keamanan**: Unggahan dokumen dibatasi PDF asli (`%PDF-`) maks. 2 MB; header keamanan terpasang (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, CSP API, `Cache-Control: no-store`, dan HSTS saat `NODE_ENV=production`). Sesi klien otomatis keluar setelah 30 menit tanpa aktivitas.
 - **Sebelum Publikasi**:
-  1. Ganti templat aset contoh (`server/templates/ttd-kaprodi.png`) dengan tanda tangan resmi Ketua Prodi dan letakkan `Template_Laporan_Akhir.docx` di `server/templates/` jika sudah tersedia dari Prodi.
+  1. Ganti templat aset contoh (`server/templates/ttd-kaprodi.png`) dengan tanda tangan resmi Ketua Prodi, dan isi link grup WhatsApp yang asli (`VITE_WA_GROUP_URL` atau `client/src/konfigurasi.js`). Template laporan akhir (`Template_Laporan_Akhir.docx`) dan Pedoman Magang SI (`Pedoman_Magang_SI.pdf`) sudah ada di `server/templates/`; ganti berkas itu bila Prodi merilis versi baru.
   2. Bersihkan data/akun uji (`*.test`), atur `NODE_ENV=production` serta `TRUST_PROXY` sesuai jumlah proxy, dan rotasi kunci rahasia apabila pernah dibagikan.

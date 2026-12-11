@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { Galat, catat, iso, kirimPdf, q, riwayatDari, salah, satu } from '../lib.js';
 import {
   BATAS_KIRIM_MINGGUAN, BATAS_MAGANG, BATAS_PERIODE_REKOMENDASI, DOKUMEN_AKHIR, DOKUMEN_REKOMENDASI, cekBatasPeriodeRekomendasi,
-  cekKelayakan, hariIni, jadwal, nomorTampil, validasiIdentitas, validasiIpk, validasiKelayakanAwal,
+  cekKelayakan, hariIni, jadwal, kategoriDikirim, nomorTampil, validasiIdentitas, validasiIpk, validasiKelayakanAwal,
   validasiPdf, validasiPengajuan, validasiPenerimaan, validasiProfil, validasiRiwayat, pernahPerbaikan, rapikanAlamat,
 } from '../rules.js';
 
-// Template laporan akhir dari prodi (.docx). Sementara memakai berkas contoh Laporan Magang (.pdf) sampai template kosongan tersedia.
-const jalurTemplate = (nama) => fileURLToPath(new URL(`../templates/${nama}`, import.meta.url));
-const templateLaporan = () => ['Template_Laporan_Akhir.docx', 'Template_Laporan_Akhir.pdf'].find((n) => fs.existsSync(jalurTemplate(n)));
+// Berkas dari prodi di server/templates: template laporan akhir (.docx, halaman 13-32 Pedoman Magang SI) dan Pedoman Magang SI (.pdf).
+// Jalurnya ditulis utuh (bukan dirangkai) supaya ikut terbawa saat dibundel ke Vercel.
+const TEMPLATE_LAPORAN = fileURLToPath(new URL('../templates/Template_Laporan_Akhir.docx', import.meta.url));
+const PEDOMAN_MAGANG = fileURLToPath(new URL('../templates/Pedoman_Magang_SI.pdf', import.meta.url));
+const templateLaporan = () => (fs.existsSync(TEMPLATE_LAPORAN) ? path.basename(TEMPLATE_LAPORAN) : undefined);
 const TEMPLATE_SILABUS = fileURLToPath(new URL('../templates/Form_Magang_Mitra_2026.docx', import.meta.url));
 const pdf = express.raw({ type: 'application/pdf', limit: '2mb' });
 
@@ -164,7 +166,7 @@ export default function routerMahasiswa({ db, storage, email }) {
   }
 
   async function muatPengajuan(c, idMhs, id) {
-    const rows = await q(c, `SELECT p.*, k.nama_kategori FROM pengajuan_rekomendasi p JOIN kategori_perusahaan k USING (id_kategori)
+    const rows = await q(c, `SELECT p.*, k.nama_kategori FROM pengajuan_rekomendasi p LEFT JOIN kategori_perusahaan k USING (id_kategori)
       WHERE p.id_mahasiswa = $1 ${id ? 'AND p.id_pengajuan = $2' : ''} ORDER BY p.id_pengajuan`, id ? [idMhs, id] : [idMhs]);
     if (!rows.length) return [];
     const ids = rows.map((p) => p.id_pengajuan);
@@ -211,7 +213,8 @@ export default function routerMahasiswa({ db, storage, email }) {
     if (!DOKUMEN_REKOMENDASI.some((x) => x.jenis === jenis)) throw new Galat(404, 'Jenis dokumen tidak dikenal.');
     return jenis;
   };
-  const kolomPengajuan = (b) => [Number(b.id_kategori), b.nama_perusahaan.trim(), b.kepada.trim(), b.alamat_perusahaan.trim(), b.tgl_mulai, b.tgl_selesai];
+  // id_kategori kosong (formulir tidak menanyakannya lagi) disimpan NULL; saat ubah draft, kategori lama tidak dihapus (COALESCE).
+  const kolomPengajuan = (b) => [kategoriDikirim(b) ? Number(b.id_kategori) : null, b.nama_perusahaan.trim(), b.kepada.trim(), b.alamat_perusahaan.trim(), b.tgl_mulai, b.tgl_selesai];
 
   async function validasiPraRekomendasi(c, m, body, periode, { wajibKonfirmasi = true } = {}) {
     const terpakai = await periodeRekomendasiTerpakai(c, m.id_mahasiswa);
@@ -280,7 +283,7 @@ export default function routerMahasiswa({ db, storage, email }) {
       const ipkBaru = await validasiPraRekomendasi(c, m, req.body ?? {}, periode);
       salah(validasiPengajuan(req.body, await kategoriSemua(c)));
       await sinkronIpkMahasiswa(c, m, ipkBaru);
-      await c.query(`UPDATE pengajuan_rekomendasi SET id_kategori=$1, nama_perusahaan=$2, kepada=$3, alamat_perusahaan=$4, tgl_mulai=$5, tgl_selesai=$6, ipk=$7, semester=$8 WHERE id_pengajuan=$9`, [...kolomPengajuan(req.body), ipkBaru, m.semester, p.id]);
+      await c.query(`UPDATE pengajuan_rekomendasi SET id_kategori=COALESCE($1, id_kategori), nama_perusahaan=$2, kepada=$3, alamat_perusahaan=$4, tgl_mulai=$5, tgl_selesai=$6, ipk=$7, semester=$8 WHERE id_pengajuan=$9`, [...kolomPengajuan(req.body), ipkBaru, m.semester, p.id]);
       return (await muatPengajuan(c, m.id_mahasiswa, p.id))[0];
     }));
   });
@@ -705,7 +708,13 @@ export default function routerMahasiswa({ db, storage, email }) {
   r.get('/dokumen-magang/laporan_akhir/template', (_req, res) => {
     const nama = templateLaporan();
     if (!nama) throw new Galat(404, 'Template laporan akhir belum disediakan prodi.');
-    res.download(jalurTemplate(nama), nama);
+    res.download(TEMPLATE_LAPORAN, nama);
+  });
+
+  // Pedoman Magang SI (PDF) dibuka di tab baru; tidak bergantung pada ada-tidaknya magang yang berjalan.
+  r.get('/dokumen-magang/pedoman', async (_req, res) => {
+    if (!fs.existsSync(PEDOMAN_MAGANG)) throw new Galat(404, 'Pedoman Magang SI belum disediakan prodi.');
+    kirimPdf(res, await fs.promises.readFile(PEDOMAN_MAGANG), 'Pedoman Magang SI.pdf');
   });
 
   // ---------- notifikasi (lonceng) ----------

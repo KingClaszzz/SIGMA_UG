@@ -109,7 +109,16 @@ test('setujui satu pengajuan bersyarat, minta perbaikan mengembalikan ke mahasis
   assert.deepEqual([lihat.status, lihat.alasan_penolakan], ['draft', 'Rangkuman nilai tidak terbaca']);
   const detail = (await ADM('GET', `/rekomendasi/${ok}`)).data;
   assert.ok(detail.syarat.daftar.every((x) => x.ok));
-  await db.query("UPDATE pengajuan_rekomendasi SET status = 'ditolak' WHERE id_pengajuan = ANY($1)", [[ok, buruk, balik]]); // bersihkan agar tes berikutnya tidak terpengaruh
+
+  // pengajuan tanpa kategori (formulir mahasiswa tidak lagi memilihnya): tetap tampil di daftar, syarat kategori tidak dinilai, bisa disetujui
+  const tanpaKategori = await pengajuan(A, 'diajukan', null);
+  assert.ok((await ADM('GET', '/rekomendasi?status=diajukan')).data.some((x) => x.id === tanpaKategori));
+  const dTanpa = (await ADM('GET', `/rekomendasi/${tanpaKategori}`)).data;
+  assert.equal(dTanpa.kategori, null);
+  assert.equal(dTanpa.syarat.daftar.some((x) => x.label === 'Kategori perusahaan diizinkan'), false);
+  assert.equal(dTanpa.syarat.lolos, true);
+  assert.equal((await ADM('POST', `/rekomendasi/${tanpaKategori}/setujui`)).status, 200);
+  await db.query("UPDATE pengajuan_rekomendasi SET status = 'ditolak' WHERE id_pengajuan = ANY($1)", [[ok, buruk, balik, tanpaKategori]]); // bersihkan agar tes berikutnya tidak terpengaruh
 });
 
 test('persetujuan menerbitkan surat PDF bernomor yang bisa diunduh mahasiswa', async () => {
@@ -324,6 +333,26 @@ test('profil admin: lihat profil dan ubah nomor telepon', async () => {
   assert.equal((await ADM('PUT', '/profil', { no_telepon: '1234' })).status, 400);
   assert.equal((await ADM('PUT', '/profil', { no_telepon: '081311112222' })).status, 200);
   assert.equal((await ADM('GET', '/profil')).data.no_telepon, '081311112222');
+});
+
+test('mata kuliah: edit hanya kode dan semester, nama dan SKS terkunci', async () => {
+  const mk = (await ADM('POST', '/mata-kuliah', { kode_mk: 'ED101', nama_mk: 'Uji Edit', sks: 3, semester: 5 })).data;
+  await ADM('POST', '/mata-kuliah', { kode_mk: 'ED102', nama_mk: 'Uji Edit Lain', sks: 2, semester: 6 });
+
+  // kode dinormalkan huruf besar; sks dan nama_mk dari permintaan diabaikan (SKS tetap baku)
+  const baru = await ADM('PUT', `/mata-kuliah/${mk.id}`, { kode_mk: ' ed201 ', semester: 6, sks: 6, nama_mk: 'Diganti' });
+  assert.equal(baru.status, 200);
+  assert.deepEqual([baru.data.kode_mk, baru.data.semester, baru.data.sks, baru.data.nama_mk], ['ED201', 6, 3, 'Uji Edit']);
+  const semester6 = (await ADM('GET', '/mata-kuliah?semester=6')).data;
+  assert.deepEqual(semester6.filter((x) => x.id === mk.id).map((x) => [x.kode_mk, x.sks]), [['ED201', 3]]); // tersimpan, tampil di daftar semester baru
+  assert.equal((await ADM('GET', '/mata-kuliah?semester=5')).data.some((x) => x.id === mk.id), false);
+
+  assert.equal((await ADM('PUT', `/mata-kuliah/${mk.id}`, { kode_mk: 'ED201', semester: 9 })).status, 400); // semester 1-8
+  assert.equal((await ADM('PUT', `/mata-kuliah/${mk.id}`, { kode_mk: 'x', semester: 5 })).status, 400); // kode 3-15 karakter
+  assert.equal((await ADM('PUT', `/mata-kuliah/${mk.id}`, { semester: 5 })).status, 400); // kode wajib
+  assert.equal((await ADM('PUT', `/mata-kuliah/${mk.id}`, { kode_mk: 'ed102', semester: 6 })).status, 409); // kode sudah dipakai mata kuliah lain
+  assert.equal((await ADM('PUT', '/mata-kuliah/999999', { kode_mk: 'ED999', semester: 5 })).status, 404);
+  assert.equal((await req('t-a', 'PUT', `/admin/mata-kuliah/${mk.id}`, { kode_mk: 'ED300', semester: 5 })).status, 403); // bukan admin
 });
 
 test('kategori perusahaan: tambah, ubah status izin, dan jaga yang masih dipakai', async () => {

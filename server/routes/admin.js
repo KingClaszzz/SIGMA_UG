@@ -223,7 +223,7 @@ export default function routerAdmin({ db, storage, akun, email }) {
         WHERE pr2.id_mahasiswa = m.id_mahasiswa AND pr2.id_periode IS NOT NULL
           AND pr2.status IN ('diajukan', 'disetujui', 'diterbitkan')
           AND pr2.id_periode <> COALESCE(p.id_periode, -1)), '{}') AS periode_lain
-    FROM pengajuan_rekomendasi p JOIN kategori_perusahaan k USING (id_kategori) JOIN mahasiswa m USING (id_mahasiswa) JOIN users u ON u.id_user = m.id_user
+    FROM pengajuan_rekomendasi p LEFT JOIN kategori_perusahaan k USING (id_kategori) JOIN mahasiswa m USING (id_mahasiswa) JOIN users u ON u.id_user = m.id_user
     LEFT JOIN periode_magang pr ON pr.id_periode = p.id_periode`;
   // Daftar memuat pengajuan yang sudah dikirim, termasuk yang dikembalikan ke mahasiswa untuk diperbaiki (draft dengan catatan).
   const KECUALI_DRAFT = "(p.status <> 'draft' OR p.alasan_penolakan IS NOT NULL)";
@@ -816,6 +816,27 @@ export default function routerAdmin({ db, storage, akun, email }) {
         [req.body.kode_mk.trim().toUpperCase(), req.body.nama_mk.trim(), Number(req.body.sks), sem],
       );
       res.status(201).json(m);
+    } catch (e) {
+      if (e.code === '23505') throw new Galat(409, 'Kode mata kuliah sudah ada.');
+      throw e;
+    }
+  });
+
+  // Hanya kode dan semester yang bisa diubah. Nama dan SKS baku: tidak dibaca dari permintaan, jadi SKS tetap terkunci walau klien mengirimnya.
+  r.put('/mata-kuliah/:id', async (req, res) => {
+    const lama = await satu(db, 'SELECT kode_mk, nama_mk, sks FROM mata_kuliah WHERE id_matkul = $1', [Number(req.params.id)]);
+    if (!lama) throw new Galat(404, 'Mata kuliah tidak ditemukan.');
+    const b = req.body ?? {};
+    const kode = String(b.kode_mk ?? '').trim().toUpperCase();
+    salah(validasiMataKuliah({ ...lama, kode_mk: kode, semester: b.semester }));
+    const sem = b.semester !== undefined && b.semester !== null && b.semester !== '' ? Number(b.semester) : null;
+    try {
+      const m = await satu(
+        db,
+        'UPDATE mata_kuliah SET kode_mk = $1, semester = $2 WHERE id_matkul = $3 RETURNING id_matkul AS id, kode_mk, nama_mk, sks, semester',
+        [kode, sem, Number(req.params.id)],
+      );
+      res.json(m);
     } catch (e) {
       if (e.code === '23505') throw new Galat(409, 'Kode mata kuliah sudah ada.');
       throw e;

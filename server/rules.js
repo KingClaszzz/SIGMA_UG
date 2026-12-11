@@ -107,12 +107,14 @@ const validasiRentang = (b) => {
   return null;
 };
 
-// FR-02 / UI-06 bagian B dan C.
+// FR-02 / UI-06 bagian B dan C. Formulir mahasiswa tidak lagi memilih kategori perusahaan, jadi id_kategori boleh kosong;
+// bila tetap dikirim (klien lama) nilainya harus kategori yang ada.
+export const kategoriDikirim = (b) => b.id_kategori != null && b.id_kategori !== '';
 export function validasiPengajuan(b, kategori) {
   if (!teks(b.nama_perusahaan, 150)) return 'Nama perusahaan wajib diisi (maksimal 150 karakter).';
   if (!teks(b.kepada, 100)) return 'Kolom Kepada / Jabatan wajib diisi (maksimal 100 karakter).';
   if (!teks(b.alamat_perusahaan, 500)) return 'Alamat perusahaan wajib diisi (maksimal 500 karakter).';
-  if (!kategori.some((k) => k.id === Number(b.id_kategori))) return 'Pilih kategori perusahaan.';
+  if (kategoriDikirim(b) && !kategori.some((k) => k.id === Number(b.id_kategori))) return 'Kategori perusahaan tidak dikenal.';
   return validasiRentang(b);
 }
 
@@ -127,7 +129,8 @@ export function validasiPdf(buffer) {
 
 // Daftar syarat pengajuan (BR-02, BR-03). Ambang semester dan IPK diambil dari periode bila ada; bawaannya 5 dan 3.00 (SRS).
 // `label` untuk tampilan "Cek Kelayakan", `gagal` untuk alasan penolakan.
-export function syaratPengajuan(m, jumlahMagang, kategoriDiizinkan = true, periode = null) {
+// `kategoriDiizinkan` null/undefined = pengajuan tanpa kategori (formulir tidak menanyakannya lagi): syarat kategori tidak dinilai.
+export function syaratPengajuan(m, jumlahMagang, kategoriDiizinkan = null, periode = null) {
   const minSemester = periode?.min_semester ?? 5;
   const minIpk = Number(periode?.min_ipk ?? 3);
   return [
@@ -137,12 +140,12 @@ export function syaratPengajuan(m, jumlahMagang, kategoriDiizinkan = true, perio
     { label: `IPK minimal ${minIpk.toFixed(2)}`, ok: m.ipk != null && Number(m.ipk) >= minIpk, gagal: m.ipk == null ? 'IPK belum diisi' : `IPK di bawah ${minIpk.toFixed(2)}` },
     { label: 'Tidak pernah cuti', ok: !m.status_cuti, gagal: 'Pernah cuti kuliah' },
     { label: `Magang sebelumnya ${jumlahMagang} dari ${BATAS_MAGANG} kali`, ok: jumlahMagang < BATAS_MAGANG, gagal: `Sudah mengikuti magang ${BATAS_MAGANG} kali` },
-    { label: 'Kategori perusahaan diizinkan', ok: kategoriDiizinkan, gagal: 'Kategori perusahaan tidak diizinkan' },
+    ...(kategoriDiizinkan == null ? [] : [{ label: 'Kategori perusahaan diizinkan', ok: kategoriDiizinkan, gagal: 'Kategori perusahaan tidak diizinkan' }]),
   ];
 }
 
-// "Cek Kelayakan" di halaman pengajuan mahasiswa (UI-06): syarat yang sudah bisa dinilai sebelum kategori perusahaan dipilih. Hanya petunjuk.
-export const cekKelayakan = (m, jumlahMagang, periode) => syaratPengajuan(m, jumlahMagang, true, periode).slice(0, 6).map(({ label, ok }) => ({ label, ok }));
+// "Cek Kelayakan" di halaman pengajuan mahasiswa (UI-06): syarat yang sudah bisa dinilai tanpa kategori perusahaan. Hanya petunjuk.
+export const cekKelayakan = (m, jumlahMagang, periode) => syaratPengajuan(m, jumlahMagang, null, periode).map(({ label, ok }) => ({ label, ok }));
 
 // Tampilan nomor dokumen: REK-2026-0001 (SDD tabel 9 dan 11).
 export const nomorTampil = (kode, iso, id) => `${kode}-${iso.slice(0, 4)}-${String(id).padStart(4, '0')}`;
